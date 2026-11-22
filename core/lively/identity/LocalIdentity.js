@@ -281,6 +281,29 @@ module("lively.identity.LocalIdentity")
       //                       it. Only a world that was started as the index may say so.
       wikiList: function wikiList(thenDo) { this._run("wiki.list", {}, 30000, thenDo); },
       wikiSearch: function wikiSearch(query, thenDo) { this._run("wiki.search", { query: String(query) }, 30000, thenDo); },
+      // The pages of a wikiList answer whose name holds the words (any case); all of them when there are none. The one rule that the
+      // My worlds list and the count My files shows of it both use, so the two cannot disagree. It looks at names only: the shell's
+      // world search does not read wiki pages, and the text of pages is searched in the wiki's own window (wikiSearch).
+      wikiNameMatches: function wikiNameMatches(pages, query) {
+        var needle = String(query || "").toLowerCase();
+        return (pages || []).filter(function (p) { return !needle || String(p.name).toLowerCase().indexOf(needle) !== -1; });
+      },
+      // How many worlds and how many wiki pages My worlds would list for these words (for all of them when there are none), asked
+      // from another window to say "also in My worlds". thenDo(err, { worlds, wiki }); `wiki` is null when the pages could not be
+      // read (the worlds are still counted); an error is only when the worlds could not be counted. Each call searches every world's
+      // text in the shell when there are words, so a caller waits for a pause in typing.
+      countWorldsAndWiki: function countWorldsAndWiki(query, thenDo) {
+        var self = this, q = String(query || "").trim();
+        function withWiki(err, worlds) {
+          if (err) return thenDo(err);
+          if (typeof self.wikiList !== "function") return thenDo(null, { worlds: worlds, wiki: null });
+          self.wikiList(function (wikiErr, pages) {
+            thenDo(null, { worlds: worlds, wiki: wikiErr ? null : self.wikiNameMatches(pages, q).length });
+          });
+        }
+        if (q) this.worldSearch(q, function (err, r) { withWiki(err, r && r.hits ? r.hits.length : 0); });
+        else this.worldList(function (err, l) { withWiki(err, l ? l.length : 0); });
+      },
       wikiIndexGo: function wikiIndexGo(opts, thenDo) {
         var o = opts || {};
         this._run("world.go", { kind: "wikiindex", id: o.id || undefined, newPage: o.newPage === true }, 120000, thenDo || function () {});

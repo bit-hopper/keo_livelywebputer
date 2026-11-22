@@ -41,6 +41,11 @@ module("lively.identity.MyFilesBrowser")
       { label: "Audios", type: "audio/" },
       { label: "Docs", type: lively.identity.localFiles.DOC_KINDS }      // PDF, markdown, text, web page, book, word-processor file
     ];
+    // Worlds and wiki pages are not files: their chips do not narrow this list, they open My worlds already narrowed (see _renderKinds).
+    var GOTO = [
+      { label: "Worlds", kind: "world", tip: "Open My worlds, showing only worlds" },
+      { label: "Wikis", kind: "wiki", tip: "Open My worlds, showing only wiki pages" }
+    ];
     var SORTS = [["added", "Newest first"], ["name", "Name"], ["size", "Largest first"], ["type", "Type"]];
     var MAX_THUMB = 8 * 1024 * 1024;       // a picture bigger than this is not drawn in the preview (it is read whole to do so)
 
@@ -75,6 +80,14 @@ module("lively.identity.MyFilesBrowser")
         ".mf-kinds { display: flex; flex-wrap: wrap; gap: 6px; }",
         ".mf-kinds button { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 12px; padding: 2px 11px; font-size: 11px; color: #2563eb; cursor: pointer; }",
         ".mf-kinds button:hover { background: #dbeafe; }",
+        // the chips that leave for My worlds: a thin rule apart from the kinds of file, and an arrow that says the window changes
+        ".mf-kinds .mf-gap { width: 1px; background: #bfdbfe; margin: 2px 2px; }",
+        ".mf-kinds .mf-ms { font-size: 12px; vertical-align: -2px; margin-left: 2px; }",
+        // what the same words find in My worlds: shown only when there is something, so it takes no room otherwise
+        ".mf-hint { flex: none; font-size: 11px; }",
+        ".mf-hint:empty { display: none; }",
+        ".mf-hint button { background: none; border: 0; padding: 0; font: inherit; color: #2563eb; cursor: pointer; text-decoration: underline; }",
+        ".mf-hint button:hover { color: #1d4ed8; }",
         ".mf-kinds button[aria-pressed=true] { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: bold; }",
         ".mf-sort { margin-left: auto; height: 24px; font: 11px Arial, Helvetica, sans-serif; border: 1px solid #bebebe; border-radius: 4px; background: #fff; color: #282828; }",
         ".mf-mid { flex: 1; min-height: 0; display: flex; gap: 10px; }",
@@ -200,7 +213,7 @@ module("lively.identity.MyFilesBrowser")
     lively.morphic.Box.subclass("lively.identity.MyFilesBrowser",
 
       "serialization", {
-        doNotSerialize: ["_root", "_els", "_items", "_folders", "_thumbUrl"]
+        doNotSerialize: ["_root", "_els", "_items", "_folders", "_thumbUrl", "_hint"]
       },
 
       "initialization", {
@@ -227,6 +240,7 @@ module("lively.identity.MyFilesBrowser")
           this._drag = null;
           this._unreadable = 0;
           this._spaceText = "";
+          this._hint = null;          // what the words in the search find in My worlds: { worlds, wiki } (wiki null when unreadable)
           this._buildChrome();
           this._wire();
           var self = this;
@@ -248,12 +262,13 @@ module("lively.identity.MyFilesBrowser")
             try { drawn = !!(self.world() && self.renderContext() && self.renderContext().shapeNode); } catch (e) { drawn = false; }
             if (!drawn) { if (++tries < 100) setTimeout(wait, 100); return; }
             self._items = []; self._pointState = {}; self._drag = null; self._menu = null; self._renaming = null; self._folderEdit = null;
-            self._status = null; self._sel = []; self._spaceText = ""; self._sig = null;
+            self._status = null; self._sel = []; self._spaceText = ""; self._sig = null; self._hint = null;
             self._folders = { folders: [], unsorted: 0, all: 0, unreadable: 0 };
             self._pageSize = PAGE; self._shown = PAGE;
             self._buildChrome();
             self._wire();
             self._els.q.value = self._query || "";
+            self._refreshHint();
             lf().checkPointAvailable(function () { if (self.world()) self._renderBar(); });
           lively.identity.localIdentity.checkPhoneAvailable(function () { if (self.world()) self._renderBar(); });
             self.load();
@@ -271,6 +286,7 @@ module("lively.identity.MyFilesBrowser")
             '<div class="mf-bar"><div class="mf-search"><span class="mf-ms">search</span><input type="text" data-el="q" placeholder="Search files by name" autocomplete="off" aria-label="Search files by name"></div>',
             '<span data-el="point"></span></div>',
             '<div class="mf-bar2"><div class="mf-kinds" data-el="kinds"></div><select class="mf-sort" data-el="sort" aria-label="Sort"></select><div class="mf-seg" data-el="view" role="group" aria-label="View"></div></div>',
+            '<div class="mf-hint" data-el="hint"></div>',
             '<div class="mf-mid"><aside class="mf-side" data-el="side"></aside>',
             '<div class="mf-center"><div data-el="sel"></div><div class="mf-list" data-el="list"></div></div>',
             '<aside class="mf-prev" data-el="prev"></aside></div>',
@@ -309,6 +325,9 @@ module("lively.identity.MyFilesBrowser")
             self._query = els.q.value; self._shown = self._pageSize; self._status = null;
             clearTimeout(self._debounce);
             self._debounce = setTimeout(function () { if (self.world()) self.load(); }, 150);
+            // Asked after a longer pause: counting worlds for words opens every world's text in the shell.
+            clearTimeout(self._hintDebounce);
+            self._hintDebounce = setTimeout(function () { if (self.world()) self._refreshHint(); }, 400);
           });
           els.sort.addEventListener("change", function () { self._sort = els.sort.value; self._shown = self._pageSize; self.load(); });
           // A file card is dragged by the browser's own drag; the drop is the morph's (onHTML5Drag / onHTML5Drop below).
@@ -374,6 +393,8 @@ module("lively.identity.MyFilesBrowser")
           switch (act) {
             case "loc": this.showLocation(a.getAttribute("data-loc")); break;
             case "view": this._view = a.getAttribute("data-view") === "grid" ? "grid" : "list"; this._renderBar(); this._renderList(); break;
+            case "goto": this._openWorlds(a.getAttribute("data-goto"), (this._query || "").trim()); break;
+            case "hint": this._openWorlds("", (this._query || "").trim()); break;
             case "kind": this._kind = a.getAttribute("data-kind"); this._status = null; this._shown = this._pageSize; this._renderKinds(); this.load(); break;
             case "chk": e.stopPropagation(); this._toggle(id); break;
             // The second click of a double-click: counted by the browser (a "dblclick" event can be lost when the first click already
@@ -569,12 +590,44 @@ module("lively.identity.MyFilesBrowser")
           return p ? p.name + " / " + f.name : f.name;
         },
         _item: function (id) { return this._items.filter(function (i) { return i.id === id; })[0] || null; },
+        // Another window, with these words: My worlds, narrowed to worlds ("world"), wiki pages ("wiki") or everything (""). One window
+        // at a time, found by name like the others; one that is already open is brought forward and set.
+        _openWorlds: function (kind, words) { lively.identity.MyFilesBrowser.openMyWorlds({ kind: kind, query: words }); },
+
+        // The words, set from outside (the line in My worlds that says what the same words find here): every kind and every folder, so
+        // that the list shows the files that were counted.
+        setSearch: function (words) {
+          this._query = String(words || ""); this._kind = ""; this._loc = "all"; this._sel = []; this._status = null; this._shown = this._pageSize;
+          this._els.q.value = this._query;
+          this._renderKinds(); this._renderSide();
+          this.load();
+          this._refreshHint();
+        },
+
+        // The count of worlds and wiki pages the words find, read again; hidden when there are no words, when nothing is found there
+        // or when the count cannot be made. An answer for words that are no longer in the field is dropped.
+        _refreshHint: function () {
+          var self = this, q = (this._query || "").trim(), seq = this._hintSeq = (this._hintSeq || 0) + 1;
+          if (!q) { this._hint = null; return this._renderHint(); }
+          lively.identity.localIdentity.countWorldsAndWiki(q, function (err, c) {
+            if (seq !== self._hintSeq || !self.world()) return;
+            self._hint = err ? null : c;
+            self._renderHint();
+          });
+        },
+        _renderHint: function () {
+          var c = this._hint, parts = [];
+          if (c && c.worlds > 0) parts.push(c.worlds + (c.worlds === 1 ? " world" : " worlds"));
+          if (c && c.wiki > 0) parts.push(c.wiki + (c.wiki === 1 ? " wiki page" : " wiki pages"));
+          this._els.hint.innerHTML = parts.length
+            ? '<button data-act="hint" title="Open My worlds with the same words">Also in My worlds: ' + parts.join(", ") + "</button>" : "";
+        },
         _say: function (text, err, undo) { this._status = { text: text, err: !!err, undo: undo || null }; this._renderStatus(); }
       },
 
       "rendering", {
 
-        _renderAll: function () { this._renderBar(); this._renderKinds(); this._renderSide(); this._renderSel(); this._renderList(); this._renderPrev(); this._renderStatus(); this._renderPop(); },
+        _renderAll: function () { this._renderBar(); this._renderKinds(); this._renderHint(); this._renderSide(); this._renderSel(); this._renderList(); this._renderPrev(); this._renderStatus(); this._renderPop(); },
 
         _renderBar: function () {
           var els = this._els;
@@ -593,6 +646,8 @@ module("lively.identity.MyFilesBrowser")
           var kind = this._kind;
           this._els.kinds.innerHTML = KINDS.map(function (k) {
             return '<button data-act="kind" data-kind="' + esc(k.type) + '" aria-pressed="' + (kind === k.type) + '">' + k.label + "</button>";
+          }).join("") + '<span class="mf-gap"></span>' + GOTO.map(function (g) {
+            return '<button data-act="goto" data-goto="' + g.kind + '" title="' + g.tip + '">' + g.label + '<span class="mf-ms">arrow_outward</span></button>';
           }).join("");
         },
 
@@ -1035,6 +1090,24 @@ module("lively.identity.MyFilesBrowser")
         // every mouse press, the press and the release then land on different elements, and no click ever happens (measured).
         // A window left open when a world is saved is rebuilt by onrestore instead.
         win.comeForward();
+        return win;
+      },
+
+      // My worlds, set to worlds or wiki pages (opts.kind "world" or "wiki", "" for both) and to these words (opts.query). One window at
+      // a time, found by name; the module is loaded first, and the window is looked for only then (a second request made while it
+      // loads would otherwise see no window yet and open another). The same as the menu's entry, plus the setting.
+      openMyWorlds: function (opts) {
+        lively.require("lively.identity.WorldsBrowser").toRun(function () {
+          var win = $world.submorphs.filter(function (m) { return m.name === "WorldsBrowser"; })[0];
+          if (win) win.comeForward(); else { win = lively.BuildSpec("lively.identity.WorldsBrowser").createMorph(); win.openInWorldCenter(); }
+          win.applyFilter(opts);
+        });
+      },
+
+      // The window, with these words in its search (see setSearch).
+      openWithQuery: function (words) {
+        var win = lively.identity.MyFilesBrowser.open(), view = win && win.get("myFilesContent");
+        if (view) view.setSearch(words);
         return win;
       },
 

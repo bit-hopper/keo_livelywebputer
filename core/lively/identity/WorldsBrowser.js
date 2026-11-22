@@ -42,6 +42,7 @@ module("lively.identity.WorldsBrowser")
     "lively.identity.WebKey",
     "lively.identity.SignedSerializer",
     "lively.identity.LocalIdentity",
+    "lively.identity.LocalFiles",
     "lively.persistence.BuildSpec",
     "lively.morphic.Complete",
   )
@@ -215,6 +216,44 @@ module("lively.identity.WorldsBrowser")
         content.addMorph(createBtn);
         y += 34;
 
+        // Locally, a row of three pills narrows the list to worlds or to wiki pages, and to its right a line says what the same words
+        // find in My files. The filter is shown, not hidden: opening this window from My files with "Worlds" or "Wikis" lands here.
+        if (local) {
+          this._kind = "";
+          this._filesHintText = "";
+          // fontSize is in points (8.5 is about 11px). A pill is a small Box holding one label that is a line high and set in the middle,
+          // because a Text taller than its line keeps its words at the top (see the kernel notes on centring a Text).
+          var KIND_PILLS = [["All", "", 40], ["Worlds", "world", 62], ["Wikis", "wiki", 54]], px = pad;
+          KIND_PILLS.forEach(function (k) {
+            var pill = new lively.morphic.Box(lively.rect(px, y, k[2], 20));
+            pill.name = "kindPill-" + (k[1] || "all");
+            pill.applyStyle({ borderWidth: 1, borderRadius: 10 });
+            pill.draggingEnabled = false; pill.droppingEnabled = false; pill.grabbingEnabled = false;
+            pill.renderContext().shapeNode.style.cursor = "pointer";
+            pill.onMouseDown = function () { self.setKind(k[1]); };
+            content.addMorph(pill);
+            var lbl = new lively.morphic.Text(lively.rect(0, 1, k[2], 17), k[0]);
+            lbl.name = "kindPillLabel";
+            lbl.applyStyle({ allowInput: false, fontSize: 8.5, align: "center", fill: null, borderWidth: 0, borderColor: null });
+            lbl.eventsAreIgnored = true;
+            lbl.draggingEnabled = false; lbl.droppingEnabled = false; lbl.grabbingEnabled = false;
+            pill.addMorph(lbl);
+            px += k[2] + 6;
+          });
+          var hint = new lively.morphic.Text(lively.rect(px + 8, y + 1, content.getExtent().x - pad - px - 8, 18), "");
+          hint.name = "filesHint";
+          hint.applyStyle({ allowInput: false, fontSize: 9, textColor: Color.rgb(240, 26, 105), fill: null, borderWidth: 0, borderColor: null });
+          hint.draggingEnabled = false; hint.droppingEnabled = false; hint.grabbingEnabled = false;
+          hint.renderContext().shapeNode.style.cursor = "pointer";
+          hint.onMouseOver = function () { hint.setTextColor(Color.rgb(190, 15, 82)); };
+          hint.onMouseOut  = function () { hint.setTextColor(Color.rgb(240, 26, 105)); };
+          hint.onMouseDown = function () { self.showFilesWithQuery(); };
+          hint.setVisible(false);
+          content.addMorph(hint);
+          this._paintKindPills();
+          y += 28;
+        }
+
         // Locally, a line under the list says what a change did (renamed, already exists, ...): a host-less list has no page to
         // navigate to that would show it.
         var listH = content.getExtent().y - y - pad - (local ? 22 : 0);
@@ -277,6 +316,7 @@ module("lively.identity.WorldsBrowser")
           if (err) return self.showMessage("Could not load worlds: " + (err.message || err));
           self._worlds = items || [];
           self.renderLocalWorlds(self._worlds);
+          self._loadFilesHint(q);
           self.refreshSpace();
           if (wikiErr) self.setLocalStatus("Your wiki pages could not be read: " + (wikiErr.message || wikiErr), true);
           else if (skipped) self.setLocalStatus(skipped + (skipped === 1 ? " world" : " worlds") + " could not be read for the search.", true);
@@ -297,10 +337,8 @@ module("lively.identity.WorldsBrowser")
       // The shell's list of wiki pages as rows of this list: `wiki: true`, `savedAt` the time this device last took a change into the
       // page (an ISO time, like a world's). While searching, only the pages whose name holds the words (the shell searches worlds only).
       _wikiItems: function _wikiItems(pages, q) {
-        var li = lively.identity.localIdentity, needle = String(q || "").toLowerCase();
-        return (pages || []).filter(function (p) {
-          return !needle || String(p.name).toLowerCase().indexOf(needle) !== -1;
-        }).map(function (p) {
+        var li = lively.identity.localIdentity;
+        return li.wikiNameMatches(pages, q).map(function (p) {
           return { wiki: true, id: p.id, name: p.name, owner: p.owner, mine: !!p.mine, versions: p.versions, pending: p.pending || 0, savedAt: p.updated,
                    by: p.mine ? "yours" : "by " + li.shortDid(p.owner) };
         });
@@ -332,6 +370,75 @@ module("lively.identity.WorldsBrowser")
       // Reads the list again, but only while the list is what the window shows (not one of the Create pages).
       refreshLocal: function refreshLocal() {
         if (this.get("worldsList")) this.loadLocal();
+      },
+
+      // ── the filter pills, and the files that the same words find ─────────────────
+
+      // "" (everything), "world" (worlds and templates) or "wiki" (wiki pages). Only what the list shows changes, so the answer the
+      // list already has is drawn again and nothing is asked of the shell.
+      setKind: function setKind(kind) {
+        this._kind = kind === "world" || kind === "wiki" ? kind : "";
+        this._paintKindPills();
+        if (this.get("worldsList") && this._worlds) this.renderLocalWorlds(this._worlds);
+      },
+
+      _paintKindPills: function _paintKindPills() {
+        var self = this;
+        [["all", ""], ["world", "world"], ["wiki", "wiki"]].forEach(function (k) {
+          var pill = self.get("kindPill-" + k[0]);
+          if (!pill) return;
+          var on = (self._kind || "") === k[1];
+          var lbl = pill.get("kindPillLabel");
+          pill.setFill(on ? Color.rgb(240, 26, 105) : Color.rgb(255, 240, 247));
+          pill.setBorderColor(on ? Color.rgb(240, 26, 105) : Color.rgb(240, 190, 210));
+          if (lbl) { lbl.setTextColor(on ? Color.white : Color.rgb(240, 26, 105)); lbl.setFontWeight(on ? "bold" : "normal"); }
+        });
+      },
+
+      // What another window asks for: the words in the search field and the pill, as if the person had set them here. Nothing is
+      // done outside keo (the host's list has neither).
+      applyFilter: function applyFilter(opts) {
+        if (!this.isLocal()) return;
+        var o = opts || {}, search = this.get("searchInput");
+        this._kind = o.kind === "world" || o.kind === "wiki" ? o.kind : "";
+        this._paintKindPills();
+        if (search) search.setTextString(String(o.query || ""));
+        this.setQuery(String(o.query || ""), true);
+      },
+
+      // The rows that the pill lets through. A template is a world, so "Worlds" keeps it.
+      _byKind: function _byKind(items) {
+        var kind = this._kind;
+        if (!kind) return items;
+        return (items || []).filter(function (it) { return kind === "wiki" ? !!it.wiki : !it.wiki; });
+      },
+
+      // "Also in My files: 3 files", asked of the library after each search and shown at the right of the pills when there are words
+      // and at least one file holds them. Nothing is shown otherwise (not "0 files"), and an answer that is no longer for the words in
+      // the field, or that fails, leaves it hidden.
+      _loadFilesHint: function _loadFilesHint(q) {
+        var self = this, words = String(q || "").trim(), seq = this._hintSeq = (this._hintSeq || 0) + 1;
+        function show(text) {
+          var hint = self.get("filesHint");
+          if (!hint) return;
+          self._filesHintText = text || "";
+          hint.setTextString(self._filesHintText);
+          hint.setVisible(!!self._filesHintText);
+        }
+        if (!words) return show("");
+        lively.identity.localFiles.search({ query: words, limit: 1, offset: 0 }, function (err, r) {
+          if (seq !== self._hintSeq || !self.world()) return;
+          var n = !err && r && r.total || 0;
+          show(n > 0 ? "Also in My files: " + n + (n === 1 ? " file" : " files") : "");
+        });
+      },
+
+      // A click on that line: My files, showing what the same words find there (every kind of file, every folder).
+      showFilesWithQuery: function showFilesWithQuery() {
+        var words = (this._query || "").trim();
+        lively.require("lively.identity.MyFilesBrowser").toRun(function () {
+          lively.identity.MyFilesBrowser.openWithQuery(words);
+        });
       },
 
       // The line under the list: what a change did, or, when there is nothing to say, how much the library's files take and how much
@@ -589,8 +696,10 @@ module("lively.identity.WorldsBrowser")
         listBox.removeAllMorphs();
         this.setLocalStatus("");
 
+        worlds = this._byKind(worlds);
         if (!worlds || worlds.length === 0) {
           var q = (this._query || "").trim();
+          if (this._kind === "wiki") return self.showMessage(q ? "No wiki page matches “" + q + "”." : "No wiki pages yet. Choose Create to start one.");
           return self.showMessage(q ? "No world matches “" + q + "”." : "No saved worlds yet. Choose Create to start one.");
         }
 
