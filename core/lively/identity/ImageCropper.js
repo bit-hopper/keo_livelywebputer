@@ -70,6 +70,8 @@ module("lively.identity.ImageCropper")
         var cancelBtn = document.createElement('button');
         saveBtn.textContent   = 'Crop & Upload';
         cancelBtn.textContent = 'Cancel';
+        // Nothing is uploaded when the picture stays on this device (see the save handler below).
+        if (user.local) saveBtn.textContent = 'Crop';
         var btnBase = 'flex:1;padding:9px 0;border:none;border-radius:4px;' +
                       'cursor:pointer;font-size:12px;font-family:sans-serif;';
         saveBtn.style.cssText   = btnBase + 'background:#f01a69;color:#fff;';
@@ -161,6 +163,14 @@ module("lively.identity.ImageCropper")
           octx.scale(state.scale, state.scale);
           octx.drawImage(img, -img.width / 2, -img.height / 2);
           octx.restore();
+
+          // An identity made on this device keeps the cropped picture in its profile (shell/keo-profile.js), as a small jpeg address: there
+          // is nowhere to upload it to, and nothing is sent anywhere.
+          if (user.local) {
+            var dataUrl = out.toDataURL('image/jpeg', 0.85);
+            close();
+            return onDone(dataUrl);
+          }
 
           saveBtn.textContent = 'Uploading…';
           saveBtn.disabled    = true;

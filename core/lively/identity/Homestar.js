@@ -68,6 +68,12 @@ module("lively.identity.Homestar")
       u = String(u || "").trim();
       return /^(https?:\/\/|\/(?!\/))/i.test(u) ? u : null;
     }
+    // A picture (the banner, the avatar): as safeUrl, and also the small image a profile kept on this device carries in itself (shell/keo-profile.js).
+    // Only for drawing a picture: a link is never opened from one of these.
+    function safeImage(u) {
+      u = String(u || "").trim();
+      return /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+\/]+={0,2}$/.test(u) ? u : safeUrl(u);
+    }
 
     // The orbit's slow drift: each ring turns one way, its satellites turn back so
     // faces stay upright. A CSS animation on the morph's own node, as the postcard
@@ -348,6 +354,15 @@ module("lively.identity.Homestar")
       // Re-reads the profile after the profile card edited it, then redraws.
       _refreshProfile: function () {
         var self = this;
+        // An identity made on this device: the profile is the one the shell keeps (shell/keo-profile.js), read again after an edit.
+        var me = lively.identity.did.currentUser();
+        if (this._isOwner && me && me.local && lively.identity.localIdentity && lively.identity.localIdentity.isAvailable()) {
+          return lively.identity.localIdentity.profileGet(function (err, r) {
+            if (err || !r || !r.payload) return;
+            self._profile = Object.assign({}, self._profile, r.payload);
+            self._scheduleRender();
+          });
+        }
         getJSON("/@" + encodeURIComponent(this._handle) + "/profile", function (err, env) {
           var p = env && env.record && env.record.payload;
           if (!p) return;
@@ -504,7 +519,7 @@ module("lively.identity.Homestar")
         noDrag(banner);
         banner.eventsAreIgnored = true;
         hero.addMorph(banner);
-        var bannerUrl = safeUrl(p.bannerUrl);
+        var bannerUrl = safeImage(p.bannerUrl);
         if (bannerUrl) {
           banner.renderContext().shapeNode.style.background = "center / cover no-repeat url(" + JSON.stringify(bannerUrl) + ")";
         } else {
@@ -512,7 +527,7 @@ module("lively.identity.Homestar")
         }
 
         var avatar = new lively.morphic.Image(lively.rect(PAD, BANNER_H - AVATAR / 2, AVATAR, AVATAR));
-        avatar.setImageURL(safeUrl(p.avatarUrl) || lively.identity.postCardUtils.identiconDataUrl(this._handle, AVATAR));
+        avatar.setImageURL(safeImage(p.avatarUrl) || lively.identity.postCardUtils.identiconDataUrl(this._handle, AVATAR));
         avatar.applyStyle({ borderRadius: AVATAR / 2, borderWidth: 4, borderColor: Color.white, clipMode: "hidden" });
         noDrag(avatar);
         avatar.eventsAreIgnored = true;
@@ -746,7 +761,7 @@ module("lively.identity.Homestar")
         var p = this._profile;
         var CORE = 52;
         var core = new lively.morphic.Image(lively.rect(cx - CORE / 2, cy - CORE / 2, CORE, CORE));
-        core.setImageURL(safeUrl(p.avatarUrl) || lively.identity.postCardUtils.identiconDataUrl(this._handle, CORE));
+        core.setImageURL(safeImage(p.avatarUrl) || lively.identity.postCardUtils.identiconDataUrl(this._handle, CORE));
         core.applyStyle({ borderRadius: CORE / 2, borderWidth: 3, borderColor: Color.white, clipMode: "hidden" });
         noDrag(core);
         core.eventsAreIgnored = true;

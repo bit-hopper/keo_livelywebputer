@@ -214,6 +214,7 @@ module("lively.identity.MenuBarEntry")
               ["Identity", [
                 [lively.identity.localIdentity.shortDid(did) + "   (copy DID)", function () { self.copyDid(); }],
                 ["Copy DID",           function () { self.copyDid(); }],
+                ["My profile ...",     function () { self.openMyProfile(); }],
                 ["Change webName ...", function () { self.renameLocal(); }],
                 ["Link a new webputer ...", function () { self.linkNewWebputer(); }],
                 ["Move my data ...",   function () { self.moveMyData(); }],

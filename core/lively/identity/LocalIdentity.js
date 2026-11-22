@@ -296,6 +296,27 @@ module("lively.identity.LocalIdentity")
       wikiEdit: function wikiEdit(a, thenDo) { this._run("wiki.edit", { session: a.session, n: a.n, update: a.update }, 60000, thenDo); },
       wikiClose: function wikiClose(session, thenDo) { this._run("wiki.close", { session: session }, 30000, thenDo || function () {}); },
 
+      // ─── the identity's own profile (shell/keo-profile.js) ─────────────────────────────────────────────────────
+      // The profile window's data (name, pronouns, bio, picture, banner, links, signs, accounts, orbit) is kept on this device by the shell,
+      // sealed under the identity, and nothing is sent anywhere. The shell checks every field and refuses what is not one by name.
+      //   profileGet()         -> { payload, created, updated, stored, nameFromWebName, joined }   `payload` always has every field; the name is
+      //                           the webName until a name is written (nameFromWebName says so). Pictures are data: addresses of small images.
+      //                           `joined` is when the identity was made on this device (or null).
+      //   profileSet(payload)  -> the same, after the save   `payload` names the fields to change; the others stay as they are.
+      //   profileEnvelope()    -> the same profile in the shape a host's profile envelope has ({ objId, did, created, record: { payload } }),
+      //                           for the windows written for a host (ProfileCard, UserSpace.getProfile) to read without knowing the difference.
+      profileGet: function profileGet(thenDo) { this._run("profile.get", {}, 30000, thenDo); },
+      profileSet: function profileSet(payload, thenDo) { this._run("profile.set", { payload: payload }, 30000, thenDo); },
+      profileEnvelope: function profileEnvelope(thenDo) {
+        var user = lively.identity.did.currentUser();
+        this.profileGet(function (err, r) {
+          if (err) return thenDo(err);
+          // `created` is what the window's "Joined" line reads: when this identity was made on this device (the profile's own date is
+          // `r.created`, which is empty until the first save).
+          thenDo(null, { objId: "profile", did: user && user.did, type: "profile", created: r.joined || r.created, record: { cid: null, payload: r.payload }, state: { name: "profile" } });
+        });
+      },
+
       // ─── introductions (shell/keo-intro.js) ───────────────────────────────────────────────────────────────────
       // An introduction says who a person is (their identity) and where they can be asked to connect, small enough for a QR code. Both screens
       // are drawn by the SHELL, because our own addresses and the Add button must stay out of the world: the world can only ask for one to

@@ -488,6 +488,9 @@ module("lively.identity.UserSpace")
         getProfile: function (thenDo) {
           var user = this.currentUser();
           if (!user) return thenDo(new Error("UserSpace: not logged in"));
+          // An identity made on this device has no host: its profile is kept by the shell, sealed on this device (shell/keo-profile.js).
+          if (user.local && lively.identity.localIdentity && lively.identity.localIdentity.isAvailable())
+            return lively.identity.localIdentity.profileEnvelope(thenDo);
           fetch("/@" + user.handle + "/profile", { credentials: "include" })
             .then(function (res) {
               if (res.status === 404) return thenDo(null, null);
@@ -505,6 +508,9 @@ module("lively.identity.UserSpace")
         saveProfile: function (payload, thenDo) {
           var user = this.currentUser();
           if (!user) return thenDo(new Error("UserSpace: not logged in"));
+          // Same for a save: the shell checks every field and refuses one it does not keep (a host-only field such as `location`), by name.
+          if (user.local && lively.identity.localIdentity && lively.identity.localIdentity.isAvailable())
+            return lively.identity.localIdentity.profileSet(payload, function (err, r) { thenDo(err || null, r ? { objId: "profile", changed: true } : undefined); });
           var c = lively.identity.crypto;
           var self = this;
 

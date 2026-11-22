@@ -92,6 +92,23 @@ module("lively.identity.ProfileCard")
         // that very page (the card is a window over it there).
         self._showEnter   = decodeURIComponent(window.location.pathname).replace(/\/+$/, "") !== "/@" + target;
 
+        // An identity made on this device has no host: its profile is kept by the shell (shell/keo-profile.js), sealed on this device, and
+        // what the rest of this window asks a host for (the DID document, domains, friends) has nothing to ask. Only the person's own
+        // profile is held here: another person's arrives with sync, not before.
+        if (user && user.local && lively.identity.localIdentity && lively.identity.localIdentity.isAvailable()) {
+          self._local     = true;
+          self._showEnter = false;
+          if (!self._isOwner) { self._showMsg("Only your own profile is kept on this device."); return; }
+          lively.identity.localIdentity.profileEnvelope(function (err, env) {
+            if (err) { self._showMsg("Could not load your profile: " + (err.message || err)); return; }
+            self._envelope = env;
+            self._domains  = [];
+            var didDoc = { id: user.did, verificationMethod: [{ id: "this-device", lively: { deviceLabel: "This device" } }] };
+            self._renderView(target, env.record.payload, didDoc, env.did, [], { status: "owner", friends: [] });
+          });
+          return;
+        }
+
         fetch("/@" + target + "/profile", { credentials: "include" })
           .then(function (res) {
             if (!res.ok) {
@@ -632,8 +649,10 @@ module("lively.identity.ProfileCard")
         // domain counts — a lapsed one falls back to the registered handle.
         var verifiedDomain = (domains || []).filter(function (d) { return d.status === 'verified'; })[0];
         var shownHandle = verifiedDomain ? verifiedDomain.domain : handle;
-        self.setTitle("Profile — @" + shownHandle);
-        pane.addMorph(txt("@" + shownHandle, contentX, y, cw, 16, 11, 120, 120, 120, false));
+        // An identity made on this device has no handle: its DID is shown short, as the Identity menu shows it.
+        var shownLabel = self._local ? lively.identity.localIdentity.shortDid(handle) : "@" + shownHandle;
+        self.setTitle(self._local ? "Profile" : "Profile — @" + shownHandle);
+        pane.addMorph(txt(shownLabel, contentX, y, cw, 16, 11, 120, 120, 120, false));
         y += 19;
         pane.addMorph(txt(payload.displayName || handle, contentX, y, cw, 28, 16, 20, 20, 20, true));
         y += 28;
@@ -869,6 +888,8 @@ module("lively.identity.ProfileCard")
         // see PostCardEditor.js's Send dialog) so it's visible up front,
         // including to the owner themselves if their own device never
         // completed the WebAuthn PRF delegation ceremony that publishes this.
+        // (Not on this device: it is about receiving postcards through a host, which a local identity does not use.)
+        if (!self._local) {
         var encLabel = payload.accountX25519Pub
           ? "Can receive encrypted postcards"
           : "Hasn't set up encryption yet";
@@ -879,6 +900,7 @@ module("lively.identity.ProfileCard")
         pane.addMorph(txt(encLabel, contentX + 20, y, encW, 14, 10,
           encColor[0], encColor[1], encColor[2], false));
         y += 17;
+        }
 
         // Section heading: small gray icon + caption, used for the
         // identity/domain/wallet/device/meta rows below. Local for the same
@@ -897,7 +919,7 @@ module("lively.identity.ProfileCard")
         // receive private/shared postcards or files, only ever discovering
         // that as a "hasn't set up encryption yet" failure when someone else
         // tried to send them one.
-        if (self._isOwner && !payload.accountX25519Pub) {
+        if (self._isOwner && !self._local && !payload.accountX25519Pub) {
           var encBtn = new lively.morphic.Button(lively.rect(contentX, y, 140, 24), 'Enable encryption');
           encBtn.applyStyle({ borderRadius: 6, borderWidth: 1,
             borderColor: Color.rgb(200, 200, 210),
@@ -933,7 +955,8 @@ module("lively.identity.ProfileCard")
         // reconstructed from their own source text at runtime and lose that
         // closure (see this file's own header comment / CLAUDE.md's
         // BuildSpec-closure-loss gotcha).
-        (function () {
+        // (Not on this device: friends here are the ones added in the Friends window, which is the shell's own; this widget asks a host.)
+        if (!self._local) (function () {
           var info = friendInfo || { status: self._isOwner ? 'owner' : 'signed-out' };
           // Label reflects the viewer's relationship to this handle: only
           // 'Friends' when they actually are (or it's the owner's own card,
@@ -1652,7 +1675,7 @@ module("lively.identity.ProfileCard")
         addTabButton("Profile", "profile", 12);
         addTabButton("Orbit", "orbit", 142);
         addTabButton("Accounts", "accounts", 272);
-        addTabButton("Domain Handle", "domains", 402);
+        if (!self._local) addTabButton("Domain Handle", "domains", 402);
         y += 40;
 
         if (tab === 'profile') {
@@ -1915,6 +1938,50 @@ module("lively.identity.ProfileCard")
         // Image URL row: label, input, Upload pill. `cropOpts` (optional)
         // is passed through to the cropper (banner is a wide rect).
         function imageRow(label, inputName, value, cropOpts) {
+          // On this device a picture is the small image the cropper makes, kept in the profile itself (shell/keo-profile.js): not an address
+          // to type, and nothing to fetch. It is held on the window's edit state, as the orbit status is, and drawn as "set" or "not set"
+          // (a box holding the picture's whole text would be slow and unreadable).
+          if (pane._win && pane._win._local) {
+            var field = inputName === 'pcAvatarUrl' ? 'avatarUrl' : 'bannerUrl';
+            ui.text(pane, label.replace(' URL', ''), 12, y, ew, 16, 10, 120, 120, 128, false);
+            y += 18;
+            ui.text(pane, value ? 'A picture is set.' : 'No picture yet.', 12, y + 5, ew - 190, 18, 11, 60, 60, 68, false);
+            var upL = ui.pill(pane, value ? 'Change' : 'Choose', 12 + ew - 176, y, 84, 26, false, function () {
+              var p   = lively.identity.ProfileCard.ui.paneOf(this);
+              var win = p && p._win;
+              if (!win) return;
+              var fld = this._field, opts = this._cropOpts;
+              var input = document.createElement('input');
+              input.type = 'file';
+              input.accept = 'image/*';
+              input.style.display = 'none';
+              document.body.appendChild(input);
+              input.addEventListener('change', function () {
+                var file = input.files && input.files[0];
+                document.body.removeChild(input);
+                if (!file) return;
+                lively.identity.imageCropper.open(file, function (url) {
+                  var change = {}; change[fld] = url;
+                  win._editPayload = Object.assign({}, win._editPayload, win._snapshotEditFields(p), change);
+                  win._renderEdit(win._handle, win._editPayload, win._currentDid, 'profile');
+                }, opts);
+              });
+              input.click();
+            });
+            upL._field = field; upL._cropOpts = cropOpts;
+            var rmL = ui.pill(pane, 'Remove', 12 + ew - 84, y, 84, 26, false, function () {
+              var p   = lively.identity.ProfileCard.ui.paneOf(this);
+              var win = p && p._win;
+              if (!win) return;
+              var change = {}; change[this._field] = null;
+              win._editPayload = Object.assign({}, win._editPayload, win._snapshotEditFields(p), change);
+              win._renderEdit(win._handle, win._editPayload, win._currentDid, 'profile');
+            });
+            rmL._field = field;
+            if (!value) rmL.setActive(false);
+            y += 36;
+            return;
+          }
           ui.text(pane, label, 12, y, ew, 16, 10, 120, 120, 128, false);
           y += 18;
           ui.input(pane, inputName, 12, y, ew - 92, value || '');
@@ -2374,7 +2441,7 @@ module("lively.identity.ProfileCard")
         var win    = lively.BuildSpec("lively.identity.ProfileCard").createMorph();
         var user   = lively.identity.did.currentUser();
         var target = handle || (user && user.handle);
-        win.setTitle(target ? "Profile — @" + target : "Profile");
+        win.setTitle(target && !(user && user.local) ? "Profile — @" + target : "Profile");
         win.openInWorldCenter();
         win.loadProfile(handle || null);
         return win;
