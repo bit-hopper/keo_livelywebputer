@@ -40,7 +40,7 @@
  */
 
 module("lively.identity.HomestarBadges")
-  .requires("lively.identity.HomestarUI", "lively.identity.BadgeCatalog")
+  .requires("lively.identity.HomestarUI", "lively.identity.BadgeCatalog", "lively.identity.LocalIdentity")
   .toRun(function () {
 
     var UI = lively.identity.HomestarUI;
@@ -694,6 +694,42 @@ module("lively.identity.HomestarBadges")
           ry += r.h + GAP_Y;
         });
         return ry - GAP_Y;
+      },
+
+      // ─── where the owner's list is kept ─────────────────────────────────────────────────────────────────────
+      // On a host the list is state.badges of the owner's settings envelope (postcardAudience). For an identity made on this device there is
+      // no host: the shell keeps the list sealed (LocalIdentity.badgesGet / badgesSet). The page, the picker and the dialog all read and write
+      // through these two, which answer in the shape postcardAudience does ({ badges } as the state), so none of them needs to know which it is.
+
+      // True for the signed-in identity made on this device, inside the keo package.
+      isLocal: function () {
+        var me = lively.identity.did.currentUser();
+        var li = lively.identity.localIdentity;
+        return !!(me && me.local && li && li.isAvailable());
+      },
+
+      // thenDo(err, state) with state.badges the stored list (an array).
+      readSettings: function (thenDo) {
+        if (!lively.identity.HomestarBadges.isLocal()) return lively.identity.postcardAudience.readSettingsState(thenDo);
+        lively.identity.localIdentity.badgesGet(function (err, r) {
+          if (err) return thenDo(err);
+          thenDo(null, { badges: Array.isArray(r && r.badges) ? r.badges : [] });
+        });
+      },
+
+      // Read the stored list afresh, let mutate(state) change state.badges, write it back. thenDo(err). On this device only the badges are
+      // kept here: a mutate that adds anything else to the state is refused rather than dropped.
+      patchSettings: function (mutate, thenDo) {
+        if (!lively.identity.HomestarBadges.isLocal()) return lively.identity.postcardAudience.patchSettings(mutate, thenDo);
+        var li = lively.identity.localIdentity;
+        li.badgesGet(function (err, r) {
+          if (err) return thenDo(err);
+          var state = { badges: Array.isArray(r && r.badges) ? r.badges : [] };
+          try { mutate(state); } catch (e) { return thenDo(e); }
+          var other = Object.keys(state).filter(function (k) { return k !== "badges"; });
+          if (other.length) return thenDo(new Error("Only badges are kept on this device here."));
+          li.badgesSet(state.badges, function (err2) { thenDo(err2 || null); });
+        });
       },
 
       // The ghost "Manage badges" button (44px high, pencil icon) with its right edge

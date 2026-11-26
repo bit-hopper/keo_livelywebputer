@@ -330,6 +330,15 @@ module("lively.identity.LocalIdentity")
       //                           for the windows written for a host (ProfileCard, UserSpace.getProfile) to read without knowing the difference.
       profileGet: function profileGet(thenDo) { this._run("profile.get", {}, 30000, thenDo); },
       profileSet: function profileSet(payload, thenDo) { this._run("profile.set", { payload: payload }, 30000, thenDo); },
+      // ─── the identity's own badge row (shell/keo-badges.js) ─────────────────────────────────────────────────────
+      // The small tags the home page shows under the name (a place, transit lines, a school, a library, a team), kept on this device by the
+      // shell, sealed under the identity. The shell checks the whole list with the rules a host applies and refuses a list that breaks one,
+      // naming the badge.
+      //   badgesGet()      -> { badges, created, updated, stored }   `badges` is the list in display order (the place, if any, first); each
+      //                       badge has its `visibility` (anyone, friends, orbit or private), which is kept but not read on this device yet.
+      //   badgesSet(list)  -> the same, after the save   the WHOLE list as it should now be; the shell checks it as a whole.
+      badgesGet: function badgesGet(thenDo) { this._run("badges.get", {}, 30000, thenDo); },
+      badgesSet: function badgesSet(list, thenDo) { this._run("badges.set", { badges: list }, 30000, thenDo); },
       profileEnvelope: function profileEnvelope(thenDo) {
         var user = lively.identity.did.currentUser();
         this.profileGet(function (err, r) {

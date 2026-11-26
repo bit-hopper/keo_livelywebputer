@@ -526,7 +526,7 @@ module("lively.identity.BadgesDialog")
     // done here so far. A new place replaces the local one (including the synthetic one) and goes first.
     Dialog.prototype._mergeStored = function () {
       var self = this;
-      lively.identity.postcardAudience.readSettingsState(function (err, state) {
+      HB.readSettings(function (err, state) {
         if (!self.scrim) return;
         if (err) {
           self.error = "The badge was saved, but the list could not be refreshed: " + ((err && err.message) || err);
@@ -563,7 +563,7 @@ module("lively.identity.BadgesDialog")
       this.busy = true;
       this.error = null;
       this._fillFooter();
-      lively.identity.postcardAudience.patchSettings(function (state) {
+      HB.patchSettings(function (state) {
         var fresh = Array.isArray(state.badges) ? state.badges : [];
         var byId = {};
         fresh.forEach(function (b) { byId[b.id] = b; });

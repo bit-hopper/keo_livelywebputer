@@ -213,6 +213,13 @@ module("lively.identity.Homestar")
       // drawn as is. A failed read leaves the row out.
       _loadBadges: function () {
         var self = this;
+        // An identity made on this device: the owner's row is the list the shell keeps sealed here; no host is asked.
+        if (this._isOwner && lively.identity.HomestarBadges.isLocal()) {
+          return lively.identity.HomestarBadges.readSettings(function (err, state) {
+            self._badges = !err && state && Array.isArray(state.badges) ? state.badges : null;
+            self._scheduleRender();
+          });
+        }
         getJSON("/@" + encodeURIComponent(this._handle) + "/badges", function (err, body) {
           self._badges = body && Array.isArray(body.badges) ? body.badges : null;
           self._scheduleRender();
@@ -247,7 +254,7 @@ module("lively.identity.Homestar")
         if (b.id === "_legacy") {
           return clearOldLocation(function (err) { finish(err, "Could not remove your place: "); });
         }
-        lively.identity.postcardAudience.patchSettings(function (state) {
+        lively.identity.HomestarBadges.patchSettings(function (state) {
           state.badges = (state.badges || []).filter(function (x) { return x.id !== b.id; });
         }, function (err) {
           if (err) return finish(err, "Could not remove the badge: ");

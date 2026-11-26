@@ -872,7 +872,7 @@ module("lively.identity.BadgePicker")
       this.busy = true;
       this.error = null;
       this._fillFooter();
-      lively.identity.postcardAudience.patchSettings(function (state) {
+      HB.patchSettings(function (state) {
         var list = Array.isArray(state.badges) ? state.badges.slice() : [];
         // There is only one place: a new one replaces the old, and it goes first.
         if (badge.kind === "place") { list = list.filter(function (b) { return b.kind !== "place"; }); list.unshift(badge); }
