@@ -21,6 +21,7 @@ module("lively.identity.ProfileCard")
     "lively.identity.BannerLines",
     "lively.identity.WebKey",
     "lively.identity.NatalChart",
+    "lively.identity.WebIDDialog",
     "lively.persistence.BuildSpec",
     "lively.morphic.Complete",
   )
@@ -104,7 +105,12 @@ module("lively.identity.ProfileCard")
             self._envelope = env;
             self._domains  = [];
             var didDoc = { id: user.did, verificationMethod: [{ id: "this-device", lively: { deviceLabel: "This device" } }] };
-            self._renderView(target, env.record.payload, didDoc, env.did, [], { status: "owner", friends: [] });
+            // The webIDs this device holds (names a host keeps for the identity). Asked of the shell, no network. A refusal or an
+            // old shell leaves the block out of the window rather than the window out of reach.
+            lively.identity.localIdentity.hostRecords(function (hostErr, list) {
+              self._webIDs = hostErr || !Array.isArray(list) ? null : list;
+              self._renderView(target, env.record.payload, didDoc, env.did, [], { status: "owner", friends: [] });
+            });
           });
           return;
         }
@@ -1428,6 +1434,40 @@ module("lively.identity.ProfileCard")
         pane.addMorph(copyBtn);
         copyBtn.renderContext().morphNode.title = 'Copy DID';
         y += 24;
+
+        // webIDs: the names a host keeps for this identity, written name@host. Local mode, the owner only, and only when the shell
+        // answered. Drawn like the rows around it (a heading, then a line each); "Manage" opens lively.identity.WebIDDialog, which is
+        // where one is claimed or given back. A record that ran out, or ends within a day, is said so; nothing here offers a renewal.
+        if (self._local && self._isOwner && self._webIDs) {
+          heading('alternate_email', "webID");
+          var manageM = txt("Manage", contentX + 66, y - 18, 56, 16, 10, 204, 0, 87, false);
+          manageM.applyStyle({ fill: Color.rgba(0, 0, 0, 0), handStyle: 'pointer', selectable: false, fixedWidth: false });
+          manageM.draggingEnabled = false; manageM.droppingEnabled = false; manageM.grabbingEnabled = false;
+          manageM.addScript(function onMouseUp(evt) {
+            var p = this.owner, w = p && p.owner;
+            var pl = w && w._envelope && w._envelope.record && w._envelope.record.payload;
+            lively.identity.WebIDDialog.open({ card: w, name: pl && pl.displayName });
+            evt.stop();
+            return true;
+          });
+          pane.addMorph(manageM);
+          manageM.renderContext().morphNode.title = 'Claim or give back a webID';
+          if (self._webIDs.length === 0) {
+            pane.addMorph(txt("None yet", contentX, y, cw, 16, 10, 160, 160, 160, false)).applyStyle({ fixedWidth: false });
+            y += 18;
+          }
+          self._webIDs.forEach(function (rec) {
+            var expMs = Date.parse(rec.exp), leftMs = expMs - Date.now();
+            var fresh = !isNaN(expMs) && leftMs > 86400000;
+            var stRgb = fresh ? [46, 125, 50] : [170, 130, 20];
+            var addrW2 = Math.ceil(String(rec.address).length * 7.5) + 16;
+            pane.addMorph(txt(rec.address, contentX, y, addrW2, 16, 10, 50, 50, 50, false)).applyStyle({ fixedWidth: false });
+            pane.addMorph(ico(fresh ? 'check_circle' : 'schedule', contentX + addrW2 + 2, y + 1, 12, stRgb[0], stRgb[1], stRgb[2]));
+            pane.addMorph(txt(fresh ? 'Held' : (leftMs <= 0 ? 'Record ran out' : 'Record ends soon'), contentX + addrW2 + 20, y, 130, 16, 10, stRgb[0], stRgb[1], stRgb[2], false)).applyStyle({ fixedWidth: false });
+            y += 18;
+          });
+          y += 6;
+        }
 
         // Domain — same heading/content convention as "Verified identity"/DID
         // above: gray label line, then the value(s) on their own line(s).

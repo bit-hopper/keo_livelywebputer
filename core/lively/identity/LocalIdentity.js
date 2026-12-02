@@ -339,6 +339,16 @@ module("lively.identity.LocalIdentity")
       //   badgesSet(list)  -> the same, after the save   the WHOLE list as it should now be; the shell checks it as a whole.
       badgesGet: function badgesGet(thenDo) { this._run("badges.get", {}, 30000, thenDo); },
       badgesSet: function badgesSet(list, thenDo) { this._run("badges.set", { badges: list }, 30000, thenDo); },
+      // ─── webIDs: names a keo-server host keeps for this identity, written name@host (shell/keo-hostclient.js) ───────
+      // The shell talks to the host and keeps the host's signed record sealed on this device. The world can only ASK: claiming and giving back
+      // each put a question to the person (drawn by the shell, not by this window) and then ask for their passkey, so the timeout is the
+      // ceremony's, not a quick call's. No key or certificate ever comes back, only the public summary of a record.
+      //   hostRecords()            -> [{ address, host, name, did, status, seq, time, exp, keptAt }]  what this device holds, sorted by address; no network
+      //   hostClaim(name, host)    -> the same summary for the new webID, once the host has agreed
+      //   hostRelease(address)     -> { address, status: "released", seq }
+      hostRecords: function hostRecords(thenDo) { this._run("host.records", {}, 30000, thenDo); },
+      hostClaim: function hostClaim(name, host, thenDo) { this._run("host.claim", { name: name, host: host }, CEREMONY_TIMEOUT_MS, thenDo); },
+      hostRelease: function hostRelease(address, thenDo) { this._run("host.release", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
       profileEnvelope: function profileEnvelope(thenDo) {
         var user = lively.identity.did.currentUser();
         this.profileGet(function (err, r) {
