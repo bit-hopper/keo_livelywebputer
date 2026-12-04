@@ -1437,7 +1437,7 @@ module("lively.identity.ProfileCard")
 
         // webIDs: the names a host keeps for this identity, written name@host. Local mode, the owner only, and only when the shell
         // answered. Drawn like the rows around it (a heading, then a line each); "Manage" opens lively.identity.WebIDDialog, which is
-        // where one is claimed or given back. A record that ran out, or ends within a day, is said so; nothing here offers a renewal.
+        // where one is claimed or given back. A record has no expiry, so a kept name is just "Held".
         if (self._local && self._isOwner && self._webIDs) {
           heading('alternate_email', "webID");
           var manageM = txt("Manage", contentX + 66, y - 18, 56, 16, 10, 204, 0, 87, false);
@@ -1457,13 +1457,12 @@ module("lively.identity.ProfileCard")
             y += 18;
           }
           self._webIDs.forEach(function (rec) {
-            var expMs = Date.parse(rec.exp), leftMs = expMs - Date.now();
-            var fresh = !isNaN(expMs) && leftMs > 86400000;
+            var fresh = !isNaN(Date.parse(rec.time));
             var stRgb = fresh ? [46, 125, 50] : [170, 130, 20];
             var addrW2 = Math.ceil(String(rec.address).length * 7.5) + 16;
             pane.addMorph(txt(rec.address, contentX, y, addrW2, 16, 10, 50, 50, 50, false)).applyStyle({ fixedWidth: false });
             pane.addMorph(ico(fresh ? 'check_circle' : 'schedule', contentX + addrW2 + 2, y + 1, 12, stRgb[0], stRgb[1], stRgb[2]));
-            pane.addMorph(txt(fresh ? 'Held' : (leftMs <= 0 ? 'Record ran out' : 'Record ends soon'), contentX + addrW2 + 20, y, 130, 16, 10, stRgb[0], stRgb[1], stRgb[2], false)).applyStyle({ fixedWidth: false });
+            pane.addMorph(txt(fresh ? 'Held' : 'Not confirmed', contentX + addrW2 + 20, y, 130, 16, 10, stRgb[0], stRgb[1], stRgb[2], false)).applyStyle({ fixedWidth: false });
             y += 18;
           });
           y += 6;

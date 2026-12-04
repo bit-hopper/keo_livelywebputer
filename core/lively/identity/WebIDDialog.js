@@ -13,8 +13,9 @@
  * Look: the same frame as the profile window (pink fill showing as a margin around a white pane, a title bar of white text), the
  * profile's card fill and border for the list, its pill buttons and its input lines. Sizes are points as everywhere in this
  * kernel (px * 0.75). The claim button is green with white text, the repo's rule for a primary button; the rest of the profile's
- * buttons are pink. A webID is held, "ends soon" or "ran out" by what the host's record says, and the record is NOT refreshed here
- * (the shell has no refresh yet), so a record that ran out is said as such and nothing offers to renew it.
+ * buttons are pink. A webID is "Held" and says since when (the day the host granted it): a name has no expiry and
+ * nothing here renews anything, so there is no "ends soon" or "ran out". What the host says NOW is the host's to say; this window
+ * only shows what this device kept.
  *
  * Built like ProfileCard: the whole pane is rebuilt on every change, from data kept on the window. Anything a method needs from
  * outside its own body is reached through this.* or a fully qualified global, never a module variable (BuildSpec methods are
@@ -164,17 +165,13 @@ module("lively.identity.WebIDDialog")
         return b;
       },
 
-      // The words and colour of one record: held, ends soon, or ran out. `rec.exp` is when the host's record stops being good;
-      // the name itself is the host's to keep, this only says how fresh what THIS device holds is.
+      // The words and colour of one record: held since the day the host granted it. A record has no expiry; `rec.time` is when the
+      // host said it, and the name itself is the host's to keep.
       _describe: function (rec) {
         var months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-        var exp = Date.parse(rec.exp), d = new Date(exp);
-        var day = isNaN(exp) ? "?" : months[d.getMonth()] + " " + d.getDate();
-        var left = exp - Date.now();
-        if (isNaN(exp)) return { icon: "help", word: "Not confirmed", more: "", rgb: [170, 130, 20] };
-        if (left <= 0)  return { icon: "schedule", word: "Record ran out", more: "on " + day, rgb: [170, 130, 20] };
-        if (left <= 86400000) return { icon: "schedule", word: "Record ends soon", more: "good until " + day, rgb: [170, 130, 20] };
-        return { icon: "check_circle", word: "Held", more: "good until " + day, rgb: [46, 125, 50] };
+        var t = Date.parse(rec.time), d = new Date(t);
+        if (isNaN(t)) return { icon: "help", word: "Not confirmed", more: "", rgb: [170, 130, 20] };
+        return { icon: "check_circle", word: "Held", more: "since " + months[d.getMonth()] + " " + d.getDate(), rgb: [46, 125, 50] };
       },
 
       // ── the pane ─────────────────────────────────────────────────────────────
