@@ -358,7 +358,13 @@ module("lively.identity.LocalConstellations")
               });
               lively.bindings.connect(open, "fire", open, "doAction");
               if (self._busy) open.setActive(false);
-              box.addMorph(self._txt(n === 1 ? "Your passkey is asked once." : n === 2 ? "Your passkey is asked once and opens both." : "Your passkey is asked once and opens all of them.", 36, yy + 28, rw - 48, 16, 10, 110, 110, 118, false));
+              // Says what Approve will do: how many keys, in how many constellations, for one prompt (the rows' own counts added up).
+              var keys = 0;
+              sec.rows.forEach(function (r) { keys += r.waiting || 0; });
+              var what = keys > 0 ? "Approve opens " + keys + (keys === 1 ? " key" : " keys") + " made for you, in " + n + (n === 1 ? " constellation" : " constellations") + ". " : "";
+              var sayWhat = self._txt(what + "Your passkey is asked once.", 36, yy + 28, rw - 48, 16, 10, 110, 110, 118, false);
+              sayWhat.name = "cxApproveWhat";
+              box.addMorph(sayWhat);
             }
             yy += headH(sec) + 4;
             if (folded) { yy += SEC_GAP; return; }
