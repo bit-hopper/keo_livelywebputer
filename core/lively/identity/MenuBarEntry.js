@@ -90,7 +90,7 @@ module("lively.identity.MenuBarEntry")
           t.name = name;
           box.addMorph(t);
         };
-        say(n === 1 ? "Keys are waiting for you in one constellation." : "Keys are waiting for you in " + n + " constellations.", 10, 36, 11, [30, 30, 30], true, "toastTitle");
+        say(n === 1 ? "1 constellation key needs your approval" : n + " constellation keys need your approval", 10, 36, 11, [30, 30, 30], true, "toastTitle");
         say("Opening them asks for your passkey once.", 48, 36, 10, [90, 90, 98], false, "toastText");
 
         var open = new lively.morphic.Button(lively.rect(W - 12 - 80, (H - 26) / 2, 80, 26), "Approve");
@@ -341,14 +341,15 @@ module("lively.identity.MenuBarEntry")
             ].concat(lively.identity.localIdentity && lively.identity.localIdentity.phoneReady
               ? [["WarpDrop ...", function () { self.openPhoneDialog(); }]] : []).concat([
               ["Friends ...",        function () { self.openFriendsDialog(); }],
+              // Its own entry in the top level (not under Identity): it is something a person comes back to, and the notice that keys wait leads here.
+              ["Constellations ..." + (lively.identity.MenuBarEntry.waitingKeys ? "  (" + lively.identity.MenuBarEntry.waitingKeys + " waiting)" : ""),
+                                     function () { self.openConstellations(); }],
             ]).concat(lively.identity.localFiles && lively.identity.localFiles.pointAvailable
               ? [["Point to a local file ...", function () { self.pointToLocalFile(); }]] : []).concat([
               ["Identity", [
                 [lively.identity.localIdentity.shortDid(did) + "   (copy DID)", function () { self.copyDid(); }],
                 ["Copy DID",           function () { self.copyDid(); }],
                 ["My profile ...",     function () { self.openMyProfile(); }],
-                ["Constellations ..." + (lively.identity.MenuBarEntry.waitingKeys ? "  (" + lively.identity.MenuBarEntry.waitingKeys + " waiting)" : ""),
-                                       function () { self.openConstellations(); }],
                 ["Change webName ...", function () { self.renameLocal(); }],
                 ["Link a new webputer ...", function () { self.linkNewWebputer(); }],
                 ["Move my data ...",   function () { self.moveMyData(); }],

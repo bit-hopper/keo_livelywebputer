@@ -3,7 +3,7 @@
  *
  * The "Constellations" window of a local identity (inside keo): the constellations on this device's list (a constellation is a group on a keo-server
  * host, written host/c/name), where this device stands on the keys of each private one, and the one thing that needs the person's passkey, opening the
- * keys that were made for them. Opened from the identity menu's "Constellations ...".
+ * keys that were made for them. Opened from the menu bar's own "Constellations ..." entry.
  *
  * What this window does NOT do: talk to a host, hold a key, or decide anything. It asks the shell (lively.identity.localIdentity cxList / cxAdd /
  * cxRemove / cxApprove over the bridge) and draws what the shell answers: addresses, states and sentences, never a key. The shell puts the person a
