@@ -10,8 +10,11 @@
  * question of its own before adding a constellation and before opening keys, and only then asks for the passkey, so a click here is a request, never
  * the act. Every sentence the shell sends back is shown as it comes.
  *
- * The first version lists, adds by address, removes and opens keys. It does not create a constellation, join one or add anybody: nothing in keo can
- * sign those yet. A constellation one is not a member of reads "Not made for you".
+ * It lists, adds by address, removes and opens keys, and it writes: Make starts a constellation (anyone may join or only the people one adds; private or
+ * not; for a private one, whether new people read what came before), Join makes the person a member of an open one, "Add a friend" on a row adds a friend
+ * of the person's to a constellation they own or administer, and "Give the key" (on a row whose log needs a key change) gives out the key. The shell puts
+ * its own question first for each, and asks the passkey (at most once per host and session) only after a "yes". A constellation one is not a member of
+ * reads "Not made for you".
  *
  * Layout: the rows are grouped by what the person has to do (needs approval, needs attention, open, not ready yet, can't be read here), each group
  * drawn only when it has rows, one line a row. The one button that needs the passkey, "Approve", is on the header of the first group. There is no
@@ -70,6 +73,7 @@ module("lively.identity.LocalConstellations")
         this._busy        = false;     // a question to the person, or the passkey, is being waited for
         this._note        = null;      // { kind: 'error' | 'info' | 'ok' | 'busy', text }
         this._draft       = "";        // the address being typed
+        this._make        = { join: "open", sealed: false, history: false };   // what Make will ask for: who may join, private, whether new people read the past
         var titleBar = this.makeTitleBar("Constellations", this.getExtent().x);
         this.titleBar = this.addMorph(titleBar);
         this._ensureAccentChromeCss();
@@ -173,6 +177,8 @@ module("lively.identity.LocalConstellations")
         h = h || 26;
         if (kind === "primary") { fill = Color.rgb(0x2f, 0x9e, 0x5b); edge = fill; ink = [255, 255, 255]; }
         if (kind === "plain")   { edge = Color.rgb(90, 90, 98); ink = [90, 90, 98]; }
+        if (kind === "on")      { fill = Color.rgb(204, 0, 87); edge = fill; ink = [255, 255, 255]; }       // a chosen option: pink with white text
+        if (kind === "off")     { edge = Color.rgb(200, 200, 205); ink = [150, 150, 156]; }                // an option that cannot be chosen now
         var b = new lively.morphic.Button(lively.rect(x, y, w, h), label);
         b.applyStyle({ fill: fill, borderColor: edge, borderRadius: h / 2, fontSize: h < 26 ? 10 : 12, textColor: Color.rgb(ink[0], ink[1], ink[2]), borderWidth: 1 });
         b.setAppearanceStylingMode(false);
@@ -189,6 +195,7 @@ module("lively.identity.LocalConstellations")
       _meta: function (state) {
         var m = {
           approve:     { icon: "key",              rgb: [170, 110, 10] },
+          give:        { icon: "key",              rgb: [170, 110, 10] },
           open:        { icon: "lock_open",        rgb: [46, 125, 50] },
           notin:       { icon: "block",            rgb: [110, 110, 120] },
           unreachable: { icon: "cloud_off",        rgb: [170, 90, 20] },
@@ -213,6 +220,7 @@ module("lively.identity.LocalConstellations")
       _sections: function (items) {
         var defs = [
           { key: "approve",   title: "Needs your approval", icon: "key",              rgb: [170, 110, 10], states: ["approve"] },
+          { key: "give",      title: "The key is due",      icon: "key",              rgb: [170, 110, 10], states: ["give"] },
           { key: "attention", title: "Needs attention",     icon: "error",            rgb: [200, 40, 60],  states: ["trouble", "missing"] },
           { key: "open",      title: "Open",                icon: "lock_open",        rgb: [46, 125, 50],  states: ["open"] },
           { key: "notready",  title: "Not ready yet",       icon: "hourglass_empty",  rgb: [110, 110, 120], states: ["unreachable", "wait", "nokeys", "unchecked"] },
@@ -272,9 +280,12 @@ module("lively.identity.LocalConstellations")
         // Row heights follow the sentence under the address (one line, two, ...), worked out from its measured width in the page font (a little over,
         // so a line that wraps early at a word is not cut off); the state and the Remove button sit on the address line, so the sentence has the whole row.
         var ROW_GAP = 6, SEC_GAP = 12;
+        // A row of a constellation the person owns or administers carries a line of buttons under its sentence (Give the key when the log needs it, Add a friend).
+        var canAdd = function (rec) { return (rec.role === "owner" || rec.role === "admin") && rec.state !== "unreachable" && rec.state !== "missing" && rec.state !== "unchecked"; };
+        var actionsH = function (rec) { return (rec.state === "give" || canAdd(rec)) ? 34 : 0; };
         var rowH = function (rec, rw) {
           var lines = Math.min(4, Math.max(1, Math.ceil(self._textW(String(rec.text || ""), 10, false) * 1.06 / (rw - 54 - 6))));
-          return 24 + lines * 14 + 8;
+          return 24 + lines * 14 + 8 + actionsH(rec);
         };
         var headH = function (sec) { return 28 + (sec.key === "approve" ? 18 : 0); };
         var sections = items ? self._sections(items) : [];
@@ -308,7 +319,7 @@ module("lively.identity.LocalConstellations")
           var t1 = self._txt("No constellations on your list yet", 0, 42, pw - 26, 20, 12, 30, 30, 30, true);
           t1.applyStyle({ align: "center" });
           box.addMorph(t1);
-          var t2 = self._txt("Paste the address of one below. It looks like example.com/c/garden. Whoever made it can give it to you.", 20, 64, pw - 66, 32, 10, 120, 120, 120, false);
+          var t2 = self._txt("Paste the address of one below, or make your own. It looks like example.com/c/garden. Whoever made one can give you its address.", 20, 64, pw - 66, 32, 10, 120, 120, 120, false);
           t2.applyStyle({ align: "center" });
           box.addMorph(t2);
         } else {
@@ -388,9 +399,33 @@ module("lively.identity.LocalConstellations")
               var lab = self._txt(rec.label, labX, 6, labW, 18, 10, meta.rgb[0], meta.rgb[1], meta.rgb[2], true);
               lab.name = "cxState";
               row.addMorph(lab);
-              var sentence = self._txt(rec.text, 42, 24, rw - 54, h - 26, 10, 90, 90, 98, false);
+              var sentence = self._txt(rec.text, 42, 24, rw - 54, h - 26 - actionsH(rec), 10, 90, 90, 98, false);
               sentence.name = "cxSentence";
               row.addMorph(sentence);
+              if (actionsH(rec)) {
+                var bx = 42, by = h - 30;
+                if (rec.state === "give") {
+                  var gv = self._pill(row, "Give the key", bx, by, 104, "primary", "cxGive", 22);
+                  gv._address = rec.address;
+                  gv.addScript(function doAction() {
+                    var win = lively.identity.LocalConstellations.windowOf(this);
+                    if (win) win._doGive(this._address);
+                  });
+                  lively.bindings.connect(gv, "fire", gv, "doAction");
+                  if (self._busy) gv.setActive(false);
+                  bx += 112;
+                }
+                if (canAdd(rec)) {
+                  var ad = self._pill(row, "Add a friend", bx, by, 100, "pink", "cxInvite", 22);
+                  ad._address = rec.address;
+                  ad.addScript(function doAction() {
+                    var win = lively.identity.LocalConstellations.windowOf(this);
+                    if (win) win._doInviteMenu(this._address, this);
+                  });
+                  lively.bindings.connect(ad, "fire", ad, "doAction");
+                  if (self._busy) ad.setActive(false);
+                }
+              }
               var rm = self._pill(row, "Remove", rmX, 4, 62, "plain", "cxRemove", 22);
               rm._address = rec.address;
               rm.addScript(function doAction() {
@@ -405,29 +440,69 @@ module("lively.identity.LocalConstellations")
           });
         }
 
-        // add: one address, and the button
+        // one address and three things to do with it: Add (put it on the list), Join (become a member of an open one), Make (start it, with the options below)
         var y0 = y + boxH + 20;
-        pane.addMorph(self._txt("Add a constellation", 12, y0, 300, 20, 12, 30, 30, 30, true));
+        pane.addMorph(self._txt("Add, join or make a constellation", 12, y0, 400, 20, 12, 30, 30, 30, true));
         pane.addMorph(self._txt("Its address, like example.com/c/garden (a scheme in front is fine)", 12, y0 + 24, pw - 24, 16, 10, 120, 120, 120, false));
-        var inp = new lively.morphic.Text(lively.rect(12, y0 + 44, pw - 24 - 84, 24), self._draft || "");
+        var BW = 64, BG = 8;
+        var inp = new lively.morphic.Text(lively.rect(12, y0 + 44, pw - 24 - 3 * (BW + BG), 24), self._draft || "");
         inp.name = "cxAddress";
         inp.applyStyle({ allowInput: true, fontSize: 12, fill: Color.rgb(252, 252, 252),
           borderColor: Color.rgb(200, 200, 200), borderWidth: 1, borderRadius: 6 });
         inp.beInputLine();
         pane.addMorph(inp);
-        var add = self._pill(pane, "Add", pw - 12 - 68, y0 + 43, 68, "primary", "cxAdd");
+        var bxs = pw - 12 - 3 * BW - 2 * BG;
+        var add = self._pill(pane, "Add", bxs - BG, y0 + 43, BW, "pink", "cxAdd");
         add.addScript(function doAction() {
           var win = lively.identity.LocalConstellations.windowOf(this);
           if (win) win._doAdd();
         });
         lively.bindings.connect(add, "fire", add, "doAction");
         if (self._busy) add.setActive(false);
+        var join = self._pill(pane, "Join", bxs + BW, y0 + 43, BW, "pink", "cxJoin");
+        join.addScript(function doAction() {
+          var win = lively.identity.LocalConstellations.windowOf(this);
+          if (win) win._doJoin();
+        });
+        lively.bindings.connect(join, "fire", join, "doAction");
+        if (self._busy) join.setActive(false);
+        var make = self._pill(pane, "Make", bxs + 2 * BW + BG, y0 + 43, BW, "primary", "cxMake");
+        make.addScript(function doAction() {
+          var win = lively.identity.LocalConstellations.windowOf(this);
+          if (win) win._doCreate();
+        });
+        lively.bindings.connect(make, "fire", make, "doAction");
+        if (self._busy) make.setActive(false);
 
-        pane.addMorph(self._txt("You are asked once more before anything is sent. Adding a constellation does not make you a member of it: one you are not in reads \"Not made for you\".", 12, y0 + 78, pw - 24, 32, 10, 120, 120, 120, false));
+        // what Make asks for: choices, not actions (a chosen one is pink with white text), on two short lines so they fit the window
+        var mk = self._make, ox = 12, oy = y0 + 76;
+        var choice = function (label, on, name, enabled, what) {
+          var w = self._textW(label, 10, false) + 24;
+          var c = self._pill(pane, label, ox, oy, w, enabled ? (on ? "on" : "pink") : "off", name, 22);
+          c._what = what;
+          c.addScript(function doAction() {
+            var win = lively.identity.LocalConstellations.windowOf(this);
+            if (win) win._toggleMake(this._what);
+          });
+          lively.bindings.connect(c, "fire", c, "doAction");
+          if (!enabled) c.setActive(false);
+          ox += w + 6;
+        };
+        pane.addMorph(self._txt("Who may join one you make:", ox, oy + 3, 230, 18, 10, 90, 90, 98, true));
+        ox += 236;
+        choice("Anyone", mk.join === "open", "cxJoinOpen", true, "open");
+        choice("Only people I add", mk.join === "invite", "cxJoinInvite", true, "invite");
+        ox = 12; oy += 28;
+        pane.addMorph(self._txt("Whether it is private:", ox, oy + 3, 230, 18, 10, 90, 90, 98, true));
+        ox += 236;
+        choice("Private", mk.sealed, "cxPrivate", true, "sealed");
+        choice("New people read what came before", mk.sealed && mk.history, "cxHistory", mk.sealed, "history");
+
+        pane.addMorph(self._txt("Add puts one on your list and does not make you a member of it: one you are not in reads \"Not made for you\". Join makes you a member of an open one, as yourself. Make starts a new one with you as its owner; a private one is sealed with a key only its members hold. You are asked once more before anything is sent.", 12, y0 + 136, pw - 24, 50, 10, 120, 120, 120, false));
 
         // one line for what just happened (what a refusal says can be long)
         var note = self._note;
-        var noteY = y0 + 116;
+        var noteY = y0 + 194;
         var showNote = !!(note && !(items === null && note.kind === "error"));
         // room is made for the line only while there is one (the window grows when a note comes, as it always did for a long one)
         var noteH = showNote ? Math.max(34, Math.ceil(String(note.text || "").length / 84) * 19 + 4) : 0;
@@ -516,6 +591,118 @@ module("lively.identity.LocalConstellations")
             return;
           }
           self._after(address + " is off your list. The keys this device already holds stay on it.");
+        });
+      },
+
+      // Chooses what Make will ask for. "history" is only for a private constellation, and turning private off drops it.
+      _toggleMake: function (what) {
+        var mk = this._make;
+        if (what === "open" || what === "invite") mk.join = what;
+        else if (what === "sealed") { mk.sealed = !mk.sealed; if (!mk.sealed) mk.history = false; }
+        else if (what === "history" && mk.sealed) mk.history = !mk.history;
+        this._render();
+      },
+
+      // "host/c/name" as typed (a scheme in front and a slash after are fine) -> { host, name } or null. The shell checks both again, so this only splits.
+      _splitAddress: function (text) {
+        var m = /^(?:https?:\/\/)?([^\/\s@]+)\/c\/([^\/\s@]+)\/?$/i.exec(String(text || "").trim());
+        return m ? { host: m[1], name: m[2] } : null;
+      },
+
+      // The address typed, or null with a sentence in the note.
+      _typedAddress: function () {
+        var inp = this.targetMorph.get("cxAddress");
+        this._draft = inp ? inp.textString : "";
+        if (!this._draft.trim()) {
+          this._note = { kind: "error", text: "Type the address of a constellation, like example.com/c/garden." };
+          this._render();
+          return null;
+        }
+        return this._draft.trim();
+      },
+
+      // A write came back: what it says, then read the shell again (what it holds is the truth). A `problem` (the constellation was made but its key was not,
+      // or it could not be put on the list) is shown as the sentence it is, not as success.
+      _wrote: function (okText, problem) {
+        this._busy = false;
+        this._note = problem ? { kind: "error", text: okText + " " + problem } : { kind: "ok", text: okText };
+        this.load();
+      },
+
+      _doCreate: function _doCreate() {
+        var self = this;
+        if (self._busy) return;
+        var typed = self._typedAddress();
+        if (!typed) return;
+        var parts = self._splitAddress(typed), mk = self._make;
+        if (!parts) {
+          self._note = { kind: "error", text: "To make a constellation, type its address like example.com/c/garden: the host that will keep it, then /c/, then its name." };
+          self._render();
+          return;
+        }
+        self._busy = true;
+        self._note = { kind: "busy", text: "Waiting for you: keo asks a question first." };
+        self._render();
+        lively.identity.localIdentity.cxCreate({ name: parts.name, host: parts.host, join: mk.join, sealed: mk.sealed, history: mk.sealed && mk.history }, function (err, res) {
+          if (err) { self._busy = false; self._note = self._noteFor(err); self._render(); return; }
+          self._clearDraft = true;
+          self._wrote(res.address + " is made, and you are its owner." + (res.sealed && res.keyed ? " Its first key is made." : ""), res.problem);
+        });
+      },
+
+      _doJoin: function _doJoin() {
+        var self = this;
+        if (self._busy) return;
+        var typed = self._typedAddress();
+        if (!typed) return;
+        self._busy = true;
+        self._note = { kind: "busy", text: "Waiting for you: keo asks a question first." };
+        self._render();
+        lively.identity.localIdentity.cxJoin(typed, function (err, res) {
+          if (err) { self._busy = false; self._note = self._noteFor(err); self._render(); return; }
+          self._clearDraft = true;
+          if (res.already) { self._wrote("You are already in " + res.address + "; it is on your list.", res.problem); return; }
+          self._wrote("You joined " + res.address + "." + (res.sealed ? " It is private: you can read it after an owner or an admin gives you its key." : ""), res.problem);
+        });
+      },
+
+      // Gives out the key the log says is due: the shell asks its question, then the passkey (at most once for the host).
+      _doGive: function _doGive(address) {
+        var self = this;
+        if (self._busy || !address) return;
+        self._busy = true;
+        self._note = { kind: "busy", text: "Waiting for you: keo asks a question first." };
+        self._render();
+        lively.identity.localIdentity.cxKeychange(address, function (err, res) {
+          if (err) { self._busy = false; self._note = self._noteFor(err); self.load(); return; }
+          if (res && res.due === false) { self._wrote("No key was due in " + address + "."); return; }
+          self._wrote("The key of " + address + " is given to " + res.people + (res.people === 1 ? " person." : " people."));
+        });
+      },
+
+      // "Add a friend" on a row: the friends the person has added, as a menu; choosing one asks the shell, which puts its own question.
+      _doInviteMenu: function _doInviteMenu(address, button) {
+        var self = this;
+        if (self._busy || !address) return;
+        lively.identity.localIdentity.friendList(function (err, list) {
+          if (err) { self._note = { kind: "error", text: "Could not read your friends: " + (err.message || err) }; self._render(); return; }
+          var friends = (list || []).filter(function (f) { return f && f.did; });
+          if (!friends.length) { self._note = { kind: "info", text: "You have no friends added yet. Add one in the Friends window first; only a friend can be added here." }; self._render(); return; }
+          var items = friends.slice(0, 20).map(function (f) { return [f.name || "A friend", function () { self._doInvite(address, f.did, f.name); }]; });
+          var menu = new lively.morphic.Menu("Add a friend", items);
+          menu.openIn(lively.morphic.World.current(), button.getGlobalTransform().transformPoint(lively.pt(0, button.getExtent().y)), false);
+        });
+      },
+
+      _doInvite: function _doInvite(address, did, name) {
+        var self = this;
+        if (self._busy) return;
+        self._busy = true;
+        self._note = { kind: "busy", text: "Waiting for you: keo asks a question first." };
+        self._render();
+        lively.identity.localIdentity.cxInvite(address, did, function (err, res) {
+          if (err) { self._busy = false; self._note = self._noteFor(err); self._render(); return; }
+          self._wrote((res.name || name || "They") + " is in " + res.address + "." + (res.sealed ? " Give the key so they can read it." : ""));
         });
       },
 

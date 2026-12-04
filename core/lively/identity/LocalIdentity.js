@@ -359,8 +359,9 @@ module("lively.identity.LocalIdentity")
       // The Constellations window asks; the shell reads the hosts and keeps the keys. What comes back is addresses, states and sentences ONLY (never a
       // key, a key change or a copy). Adding puts a question to the person (drawn by the shell), and so does opening keys, which then asks the passkey
       // ONCE, so those two use the ceremony's timeout.
-      //   cxList()          -> { rows: [{ address, host, name, state, label, text, waiting, held, added }], notice: null | { waiting, text }, stopped, checkedAt }
-      //                        state is one of approve, open, notin, unreachable, missing, plain, trouble, wait, nokeys, unchecked. Reads each host's log
+      //   cxList()          -> { rows: [{ address, host, name, state, label, text, waiting, held, added, role, due }], notice: null | { waiting, text }, stopped, checkedAt }
+      //                        state is one of approve, give, open, notin, unreachable, missing, plain, trouble, wait, nokeys, unchecked (`give`: the person is an
+      //                        owner or an admin and the log needs a key change: `due` is { reason, people }). `role` is the person's own: owner, admin, member or null. Reads each host's log
       //                        (kept for fifteen seconds) and asks for no passkey.
       //   cxNotice()        -> null (nobody signed in) or { notice, checkedAt } from what is known now; reads no host (starts a read when it is old).
       //   cxAdd(address)    -> { added, address }   address = host/c/name, a scheme in front is fine. Adding does not make the person a member.
@@ -371,6 +372,17 @@ module("lively.identity.LocalIdentity")
       cxAdd: function cxAdd(address, thenDo) { this._run("cx.add", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
       cxRemove: function cxRemove(address, thenDo) { this._run("cx.remove", { address: address }, 30000, thenDo); },
       cxApprove: function cxApprove(thenDo) { this._run("cx.approve", {}, CEREMONY_TIMEOUT_MS, thenDo); },
+      // Writing to a constellation. Each puts a question to the person (drawn by the shell) and then, at most once per host and session, asks the passkey, so
+      // all four use the ceremony's timeout. What comes back is an address, flags and a sentence: never a key, an id or a DID.
+      //   cxCreate({ name, host, join: "open" | "invite", sealed, history }) -> { address, sealed, keyed, problem }
+      //                       `keyed` is false for a private one whose first key could not be made (it exists; `problem` says why; cxKeychange makes the key)
+      //   cxJoin(address)     -> { address, sealed, already, problem }   a member, as oneself, of an OPEN constellation
+      //   cxInvite(address, did) -> { address, name, sealed }   adds a FRIEND (a did from friendList) as a member; an owner or an admin only
+      //   cxKeychange(address)   -> { address, due, reason, people }   gives out the key the log says is due (an owner or an admin)
+      cxCreate: function cxCreate(args, thenDo) { this._run("cx.create", args || {}, CEREMONY_TIMEOUT_MS, thenDo); },
+      cxJoin: function cxJoin(address, thenDo) { this._run("cx.join", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
+      cxInvite: function cxInvite(address, did, thenDo) { this._run("cx.invite", { address: address, did: did }, CEREMONY_TIMEOUT_MS, thenDo); },
+      cxKeychange: function cxKeychange(address, thenDo) { this._run("cx.keychange", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
       profileEnvelope: function profileEnvelope(thenDo) {
         var user = lively.identity.did.currentUser();
         this.profileGet(function (err, r) {
