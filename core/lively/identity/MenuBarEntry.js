@@ -17,6 +17,138 @@ module("lively.identity.MenuBarEntry")
       },
     });
 
+    // Keys waiting for the person's passkey in a constellation (a local identity only), shown on the same dot as unread replies and as "(n waiting)"
+    // on the menu's Constellations entry. The number comes from the shell's own last reading (localIdentity.cxNotice answers from what the shell
+    // knows, asks no host and no passkey), so asking often costs nothing; the shell reads the hosts itself when its reading is old. A read that fails
+    // keeps the last number.
+    //
+    // A TOAST says it once when the number goes up (and none was said for it yet): a small box above the ambient presence panel, placed the way that
+    // panel's own status popover is (an epi box with fixed positioning, 8 px above the panel, same pink frame), with one green "Approve". It is
+    // never shown while the Constellations window is open (the window says it), is taken away when nothing waits any more, and goes by itself after
+    // TOAST_MS. Showing it asks nothing of the shell. A click on its "Approve" opens the window and does what the window's own Approve does,
+    // so the shell's question and then the passkey come from that click and from nothing else (never from a timer or from the count changing).
+    Object.extend(lively.identity.MenuBarEntry, {
+      KEYS_POLL_MS: 120000,
+      TOAST_MS: 30000,
+      waitingKeys: 0,
+      _keysTimer: null,
+      _keysToast: null,
+      _toastedFor: 0,         // the largest number a toast was made for since nothing waited
+
+      setWaitingKeys: function (n) {
+        this.waitingKeys = n || 0;
+        var e = this._entry;
+        if (e && e.owner && e.showUnread) e.showUnread(this.unreadReplies);
+        this._syncKeysToast();
+      },
+
+      _constellationsWindowOpen: function () {
+        var w = lively.morphic.World.current();
+        return !!(w && w.submorphs.some(function (m) { return m.name === "LocalConstellationsWindow"; }));
+      },
+
+      _syncKeysToast: function () {
+        var n = this.waitingKeys;
+        if (!n) { this._toastedFor = 0; this.hideKeysToast(); return; }
+        if (n < this._toastedFor) this._toastedFor = n;
+        if (this._constellationsWindowOpen()) { this._toastedFor = Math.max(this._toastedFor, n); this.hideKeysToast(); return; }
+        if (this._keysToast) { if (this._keysToast._waiting !== n) this.showKeysToast(n); return; }
+        if (n > this._toastedFor) { this._toastedFor = n; this.showKeysToast(n); }
+      },
+
+      hideKeysToast: function () {
+        var t = this._keysToast;
+        this._keysToast = null;
+        if (!t) return;
+        if (t._hideTimer) clearTimeout(t._hideTimer);
+        if (t.owner) t.remove();
+      },
+
+      showKeysToast: function (n) {
+        var self = this, world = lively.morphic.World.current();
+        if (!world) return;
+        this.hideKeysToast();
+        var W = 340, H = 92;
+        var box = new lively.morphic.Box(lively.rect(0, 0, W, H));
+        box.name = "KeysToast";
+        box.isEpiMorph = true;
+        box._waiting = n;
+        box.applyStyle({ fill: Color.rgb(255, 247, 230), borderRadius: 12, borderWidth: 1, borderColor: Color.rgb(238, 205, 140) });
+        box.draggingEnabled = false; box.droppingEnabled = false; box.grabbingEnabled = false;
+
+        var key = new lively.morphic.Text(lively.rect(8, 32, 28, 28), "key");
+        key.applyStyle({ allowInput: false, selectable: false, clipMode: "hidden", fontFamily: "'Material Symbols Rounded'", fontSize: 15, align: "center",
+          whiteSpaceHandling: "pre", padding: lively.Rectangle.inset(0, 0, 0, 0), textColor: Color.rgb(170, 110, 10), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+        key.eventsAreIgnored = true;
+        box.addMorph(key);
+
+        var say = function (str, y, h, pt, rgb, bold, name) {
+          var t = new lively.morphic.Text(lively.rect(40, y, W - 40 - 104, h), str);
+          t.applyStyle({ allowInput: false, selectable: false, fontSize: pt, textColor: Color.rgb(rgb[0], rgb[1], rgb[2]),
+            fontWeight: bold ? "bold" : "normal", fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+          t.eventsAreIgnored = true;
+          t.name = name;
+          box.addMorph(t);
+        };
+        say(n === 1 ? "Keys are waiting for you in one constellation." : "Keys are waiting for you in " + n + " constellations.", 10, 36, 11, [30, 30, 30], true, "toastTitle");
+        say("Opening them asks for your passkey once.", 48, 36, 10, [90, 90, 98], false, "toastText");
+
+        var open = new lively.morphic.Button(lively.rect(W - 12 - 80, (H - 26) / 2, 80, 26), "Approve");
+        open.applyStyle({ fill: Color.rgb(0x2f, 0x9e, 0x5b), borderColor: Color.rgb(0x2f, 0x9e, 0x5b), borderRadius: 13, fontSize: 12, textColor: Color.white, borderWidth: 1 });
+        open.setAppearanceStylingMode(false);
+        open.setBorderStylingMode(false);
+        open.name = "toastOpenKeys";
+        box.addMorph(open);
+        var shape = open.label && open.label.renderContext().shapeNode;
+        if (shape) { shape.style.color = "#fff"; var kids = shape.querySelectorAll("*"); for (var i = 0; i < kids.length; i++) kids[i].style.color = "#fff"; }
+        open.addScript(function doAction() {
+          var NS = lively.identity.MenuBarEntry;
+          NS._toastedFor = Math.max(NS._toastedFor, NS.waitingKeys);
+          lively.require("lively.identity.LocalConstellations").toRun(function () { lively.identity.LocalConstellations.open({ approve: true }); });
+          // taken away after this click has been handled, not from inside it
+          setTimeout(function () { NS.hideKeysToast(); }, 0);
+        });
+        lively.bindings.connect(open, "fire", open, "doAction");
+
+        // Above the presence panel, right edges together; with no panel, the lower right corner of the screen.
+        var P = lively.identity.AmbientPresencePanel, panel = P && P._panel && P._panel.world() ? P._panel : null;
+        var vb = world.visibleBounds();
+        var x = panel ? panel.getPosition().x + panel.getExtent().x - W : vb.right() - W - 12;
+        var y = (panel ? panel.getPosition().y : vb.bottom() - 12) - H - 8;
+        box.setPosition(lively.pt(x, y));
+        world.addMorph(box);
+        box.enableFixedPositioning();
+        box._hideTimer = setTimeout(function () { if (self._keysToast === box) self.hideKeysToast(); }, this.TOAST_MS);
+        this._keysToast = box;
+      },
+
+      refreshWaitingKeys: function () {
+        var self = this, did = lively.identity && lively.identity.did;
+        var user = did && did.isLoggedIn() && did.currentUser();
+        if (!user || !user.local || !lively.identity.localIdentity || !lively.identity.localIdentity.isAvailable()) return;
+        lively.identity.localIdentity.cxNotice(function (err, r) {
+          // A sign-out while the question was out must not bring the dot back.
+          if (err || !r || !did.isLoggedIn()) return;
+          self.setWaitingKeys(r.notice ? r.notice.waiting : 0);
+        });
+      },
+
+      // The first answer starts the shell's reading, so a second one a little later has something to show.
+      startWaitingKeys: function () {
+        var self = this;
+        if (this._keysTimer) return;
+        this._keysTimer = setInterval(function () { if (!document.hidden) self.refreshWaitingKeys(); }, this.KEYS_POLL_MS);
+        this.refreshWaitingKeys();
+        setTimeout(function () { self.refreshWaitingKeys(); }, 20000);
+      },
+
+      stopWaitingKeys: function () {
+        if (this._keysTimer) clearInterval(this._keysTimer);
+        this._keysTimer = null;
+        this.setWaitingKeys(0);
+      },
+    });
+
     // Unread-reply count for the Mailbox, shown as a dot on the identity
     // entry (and "Mailbox (n)" in its menu). The count comes from
     // GET /@handle/inbox?limit=1 (its unreadReplies covers every thread). It
@@ -215,6 +347,8 @@ module("lively.identity.MenuBarEntry")
                 [lively.identity.localIdentity.shortDid(did) + "   (copy DID)", function () { self.copyDid(); }],
                 ["Copy DID",           function () { self.copyDid(); }],
                 ["My profile ...",     function () { self.openMyProfile(); }],
+                ["Constellations ..." + (lively.identity.MenuBarEntry.waitingKeys ? "  (" + lively.identity.MenuBarEntry.waitingKeys + " waiting)" : ""),
+                                       function () { self.openConstellations(); }],
                 ["Change webName ...", function () { self.renameLocal(); }],
                 ["Link a new webputer ...", function () { self.linkNewWebputer(); }],
                 ["Move my data ...",   function () { self.moveMyData(); }],
@@ -321,6 +455,14 @@ module("lively.identity.MenuBarEntry")
         openFriendsDialog: function openFriendsDialog() {
           lively.require("lively.identity.FriendsDialog").toRun(function () {
             lively.BuildSpec("lively.identity.FriendsDialog").createMorph().openInWorldCenter();
+          });
+        },
+
+        // The constellations on this device's list and the keys of the private ones (inside keo only: the list and the keys live in its shell).
+        // `opts.approve` is the toast's "Approve" (see LocalConstellations.open).
+        openConstellations: function openConstellations(opts) {
+          lively.require("lively.identity.LocalConstellations").toRun(function () {
+            lively.identity.LocalConstellations.open(opts);
           });
         },
 
@@ -459,6 +601,8 @@ module("lively.identity.MenuBarEntry")
           if (loggedIn) lively.identity.MenuBarEntry.startUnreadPolling(this);
           else lively.identity.MenuBarEntry.stopUnreadPolling();
           if (loggedIn && user.local) lively.identity.MenuBarEntry.startLocalMessages();
+          if (loggedIn && user.local) lively.identity.MenuBarEntry.startWaitingKeys();
+          else lively.identity.MenuBarEntry.stopWaitingKeys();
         },
 
         // A small red dot on the entry's top-right corner while there are
@@ -466,10 +610,11 @@ module("lively.identity.MenuBarEntry")
         // tooltip and in the menu's "Mailbox (n)" item.
         showUnread: function showUnread(n) {
           var D = this.UNREAD_DOT_SIZE;
-          this.setToolTip && this.setToolTip(n
-            ? n + " unread " + (n === 1 ? "reply" : "replies") + " in your Mailbox"
-            : "Identity — sign in or manage your account");
-          if (!n) {
+          var w = lively.identity.MenuBarEntry.waitingKeys || 0, tips = [];
+          if (n) tips.push(n + " unread " + (n === 1 ? "reply" : "replies") + " in your Mailbox");
+          if (w) tips.push("keys are waiting for you in " + (w === 1 ? "one constellation" : w + " constellations"));
+          this.setToolTip && this.setToolTip(tips.length ? tips.join("; ") : "Identity — sign in or manage your account");
+          if (!n && !w) {
             if (this._unreadDot) { this._unreadDot.remove(); this._unreadDot = null; }
             return;
           }

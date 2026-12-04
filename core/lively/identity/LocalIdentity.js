@@ -355,6 +355,22 @@ module("lively.identity.LocalIdentity")
       hostClaim: function hostClaim(name, host, thenDo) { this._run("host.claim", { name: name, host: host }, CEREMONY_TIMEOUT_MS, thenDo); },
       hostRelease: function hostRelease(address, thenDo) { this._run("host.release", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
       hostMove: function hostMove(address, name, host, thenDo) { this._run("host.move", { address: address, name: name, host: host }, CEREMONY_TIMEOUT_MS, thenDo); },
+      // ─── constellations: the groups a person is in on a keo-server host, and the keys of the private ones (shell/keo-cxview.js) ──────
+      // The Constellations window asks; the shell reads the hosts and keeps the keys. What comes back is addresses, states and sentences ONLY (never a
+      // key, a key change or a copy). Adding puts a question to the person (drawn by the shell), and so does opening keys, which then asks the passkey
+      // ONCE, so those two use the ceremony's timeout.
+      //   cxList()          -> { rows: [{ address, host, name, state, label, text, waiting, held, added }], notice: null | { waiting, text }, stopped, checkedAt }
+      //                        state is one of approve, open, notin, unreachable, missing, plain, trouble, wait, nokeys, unchecked. Reads each host's log
+      //                        (kept for fifteen seconds) and asks for no passkey.
+      //   cxNotice()        -> null (nobody signed in) or { notice, checkedAt } from what is known now; reads no host (starts a read when it is old).
+      //   cxAdd(address)    -> { added, address }   address = host/c/name, a scheme in front is fine. Adding does not make the person a member.
+      //   cxRemove(address) -> { removed, address }   off the list; the keys already held stay on this device.
+      //   cxApprove()       -> { summary: { opened, followed, problems, stopped }, view }   view is cxList's answer as that run found it.
+      cxList: function cxList(thenDo) { this._run("cx.list", {}, 90000, thenDo); },
+      cxNotice: function cxNotice(thenDo) { this._run("cx.notice", {}, 30000, thenDo); },
+      cxAdd: function cxAdd(address, thenDo) { this._run("cx.add", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
+      cxRemove: function cxRemove(address, thenDo) { this._run("cx.remove", { address: address }, 30000, thenDo); },
+      cxApprove: function cxApprove(thenDo) { this._run("cx.approve", {}, CEREMONY_TIMEOUT_MS, thenDo); },
       profileEnvelope: function profileEnvelope(thenDo) {
         var user = lively.identity.did.currentUser();
         this.profileGet(function (err, r) {
