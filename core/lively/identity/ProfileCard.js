@@ -1437,7 +1437,7 @@ module("lively.identity.ProfileCard")
 
         // webIDs: the names a host keeps for this identity, written name@host. Local mode, the owner only, and only when the shell
         // answered. Drawn like the rows around it (a heading, then a line each); "Manage" opens lively.identity.WebIDDialog, which is
-        // where one is claimed or given back. A record has no expiry, so a kept name is just "Held".
+        // where one is claimed or left. A record has no expiry, so a kept name is just "Held".
         if (self._local && self._isOwner && self._webIDs) {
           heading('alternate_email', "webID");
           var manageM = txt("Manage", contentX + 66, y - 18, 56, 16, 10, 204, 0, 87, false);
@@ -1451,7 +1451,7 @@ module("lively.identity.ProfileCard")
             return true;
           });
           pane.addMorph(manageM);
-          manageM.renderContext().morphNode.title = 'Claim or give back a webID';
+          manageM.renderContext().morphNode.title = 'Claim or leave a webID';
           if (self._webIDs.length === 0) {
             pane.addMorph(txt("None yet", contentX, y, cw, 16, 10, 160, 160, 160, false)).applyStyle({ fixedWidth: false });
             y += 18;

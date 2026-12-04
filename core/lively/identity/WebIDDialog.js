@@ -2,12 +2,12 @@
  * lively.identity.WebIDDialog
  *
  * The "webIDs" window: the names a keo-server host keeps for this identity, written name@host. Opened from the "Manage" link
- * of the profile window (ProfileCard, local mode only). A webID is claimed here and given back here; nothing else on the
+ * of the profile window (ProfileCard, local mode only). A webID is claimed here and left here; nothing else on the
  * device touches a host.
  *
  * What this window does NOT do: talk to a host, hold a key, or decide anything. It asks the shell (lively.identity.localIdentity
  * hostRecords / hostClaim / hostRelease over the bridge) and draws what the shell answers. The shell puts the person a question
- * of its own before any claim or give-back, drawn outside the world, and then asks for the passkey, so a click here is a request,
+ * of its own before any claim or leave, drawn outside the world, and then asks for the passkey, so a click here is a request,
  * never the act. Every sentence the shell or a host sends back (a refusal, a name already taken) is shown as it comes.
  *
  * Look: the same frame as the profile window (pink fill showing as a margin around a white pane, a title bar of white text), the
@@ -61,7 +61,7 @@ module("lively.identity.WebIDDialog")
         this.targetMorph  = this.get("WebIDPane");
         this._isWebIDWindow = true;
         this._items       = null;      // what the shell holds: null until read, then a list
-        this._busy        = false;     // a claim or a give-back is waiting on the person
+        this._busy        = false;     // a claim or a leave is waiting on the person
         this._note        = null;      // { kind: 'error' | 'info' | 'ok' | 'busy', text }
         this._draft       = { name: "", host: "" };
         this._card        = null;
@@ -243,14 +243,14 @@ module("lively.identity.WebIDDialog")
             var wordW = self._textW(info.word, 10, false) + 14;
             row.addMorph(self._txt(info.word, 58, 28, wordW, 18, 10, info.rgb[0], info.rgb[1], info.rgb[2], false));
             if (info.more) row.addMorph(self._txt("· " + info.more, 58 + wordW, 28, 160, 18, 10, 120, 120, 120, false));
-            var give = self._pill(row, "Give back", rowW - 104, 14, 92, "pink", "webidGive");
-            give._address = rec.address;
-            give.addScript(function doAction() {
+            var leave = self._pill(row, "Leave", rowW - 104, 14, 92, "pink", "webidLeave");
+            leave._address = rec.address;
+            leave.addScript(function doAction() {
               var win = lively.identity.WebIDDialog.windowOf(this);
-              if (win) win._doRelease(this._address);
+              if (win) win._doLeave(this._address);
             });
-            lively.bindings.connect(give, "fire", give, "doAction");
-            if (self._busy) give.setActive(false);
+            lively.bindings.connect(leave, "fire", leave, "doAction");
+            if (self._busy) leave.setActive(false);
           });
         }
 
@@ -350,7 +350,9 @@ module("lively.identity.WebIDDialog")
         });
       },
 
-      _doRelease: function _doRelease(address) {
+      // Leaving a name (the shell and the host still call it a release): the name is gone for good, nobody else is ever given it, and only this
+      // identity may claim it again, which is what the note says.
+      _doLeave: function _doLeave(address) {
         var self = this;
         if (self._busy || !address) return;
         self._busy = true;
@@ -363,7 +365,7 @@ module("lively.identity.WebIDDialog")
             self.load();
             return;
           }
-          self._after("You gave back " + address + ".");
+          self._after("You left " + address + ". Nobody else can ever have this name; only you can take it again.");
         });
       },
     });
