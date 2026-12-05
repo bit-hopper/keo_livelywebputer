@@ -343,6 +343,13 @@ module("lively.identity.ConstellationLounge")
         this._rooms = [];          // fetched from GET /c/:name/rooms, see _fetchRooms
         this._amMember = false;
         this._signedIn = false;   // distinguishes "not signed in" from "signed in, not a member" (see _roomStatusInfo)
+
+        // Inside keo, a private constellation on the person's list is read from THIS DEVICE (openLocal below): the shell fetches the host's log, opens the
+        // posts with the keys it holds and hands over cards to draw. _local is true then; every request to a host is replaced or left out.
+        this._local = false;
+        this._address = null;      // the constellation's address as the shell lists it (host/c/name)
+        this._envelopes = {};      // objId -> the envelope a feed or replies answer carried, so a card is not asked for twice
+        this._localNote = "";      // what the shell says could not be shown (posts under a key not held, and so on)
       },
     },
 
@@ -352,6 +359,22 @@ module("lively.identity.ConstellationLounge")
       open: function (name) {
         this._name = name;
         this._loadQuickInfo();
+      },
+
+      // A private constellation read on this device (keo, signed in with a local identity). opts: { address }, as the Constellations window lists it.
+      // There is no page from a host to start from, so the panel is made from what the address says; the feed, a card and its replies come from the shell
+      // (LocalIdentity cxFeed, cxCard, cxReplies). Only reading is built: no writing, rooms, events, members, presence, search or sorting yet.
+      openLocal: function (opts) {
+        var address = String((opts && opts.address) || "");
+        var m = /^(.*)\/c\/([^/]+)$/.exec(address);
+        this._local = true;
+        this._address = address;
+        this._host = m ? m[1] : "";
+        this._name = m ? m[2] : address;
+        this._canWrite = false;
+        this._isController = false;
+        this._quickInfo = { visibility: "private" };
+        this._start();
       },
 
       _loadQuickInfo: function () {
@@ -420,11 +443,33 @@ module("lively.identity.ConstellationLounge")
         this._lastRenderedCardW = this._geom.cardW;
         this._lastRenderedMembersW = this._geom.membersW;
         this._fetchFeed(null);
-        this._fetchRooms();
-        this._startRoomsPoll();
-        this._connectPresence();
-        this._installMenuBarEntry();
+        if (this._local) {
+          this._renderLocalPanels();
+          this._installLocalMenuBarName();
+        } else {
+          this._fetchRooms();
+          this._startRoomsPoll();
+          this._connectPresence();
+          this._installMenuBarEntry();
+        }
         window.addEventListener("resize", this._onWindowResize.bind(this));
+      },
+
+      // The menu bar names the world; here it says which constellation this is. Unlike the host's page, clicking it opens no membership menu.
+      _installLocalMenuBarName: function () {
+        var self = this, attempts = 0;
+        (function tryInstall() {
+          var menuBar = typeof $world !== "undefined" && $world && $world.get(/^MenuBar/);
+          var entry = menuBar && (menuBar.submorphs || []).find(function (m) { return m.name === "WorldNameMenuBarEntry"; });
+          if (entry) {
+            var label = "c/" + self._name;
+            entry.currentWorldDisplayName = function () { return label; };
+            entry.update();
+            return;
+          }
+          if (++attempts > 25) return;
+          setTimeout(tryInstall, 200);
+        })();
       },
     },
 
@@ -862,6 +907,12 @@ module("lively.identity.ConstellationLounge")
           this._backCardBox, this._frontCardBox,
           this._navBox, this._threadContainer, this._spacesBox, this._membersBox,
         ].forEach(this._disableDragging, this);
+
+        // Read on this device there is nothing yet for these to act on: the shell lists a constellation's posts newest first and nothing else (no search of
+        // them, no ranked orders, no second layout, no writing). They stay built, so a later piece can turn each on, and are only hidden.
+        if (this._local) {
+          [this._searchBox, this._viewToggleBox, this._sortByBox, this._createPostcardBtn].forEach(function (m) { if (m) m.setVisible(false); });
+        }
 
         this._layout();
       },
@@ -1394,6 +1445,7 @@ module("lively.identity.ConstellationLounge")
       // reflects the server's own view of room config + live presence).
       _renderSpaces: function () {
         var self = this;
+        if (this._local) return this._renderLocalPanels();
         (this._spacesBox.submorphs || []).slice().forEach(function (m) { m.remove(); });
 
         // Reads the box's own live extent (same idiom _renderQuickInfo/
@@ -2152,8 +2204,72 @@ module("lively.identity.ConstellationLounge")
     // ─── quick info ──────────────────────────────────────────────────────────
 
     "quick info", {
+      // Read on this device: the same banner, avatar and name as below, then only what is known here (the host named in the address, that the posts are
+      // opened with the keys this device holds, and what the shell said could not be shown). Members, the event card, the map and the settings gear need a
+      // host's page and are not drawn.
+      _renderQuickInfoLocal: function () {
+        var self = this;
+        (this._quickInfoBox.submorphs || []).slice().forEach(function (m) { m.remove(); });
+        var w = this._quickInfoBox.getExtent().x;
+        var BANNER_H = 130, AVATAR = 64, RING = 3, avX = 20, avY = BANNER_H - Math.floor(AVATAR / 2), RS = AVATAR + RING * 2;
+        var banner = new lively.morphic.Box(lively.rect(0, 0, w, BANNER_H));
+        lively.identity.bannerLines.applyBannerBackground(banner, "c/" + this._name);
+        this._quickInfoBox.addMorph(banner);
+        var ring = new lively.morphic.Box(lively.rect(avX - RING, avY - RING, RS, RS));
+        ring.applyStyle({ fill: Color.white, borderRadius: RS / 2, borderWidth: 0 });
+        this._quickInfoBox.addMorph(ring);
+        var avatar = new lively.morphic.Image(lively.rect(avX, avY, AVATAR, AVATAR));
+        avatar.setImageURL(lively.identity.postCardUtils.identiconDataUrl("c/" + this._name, AVATAR));
+        avatar.applyStyle({ borderRadius: AVATAR / 2, borderWidth: 0, clipMode: "hidden" });
+        this._quickInfoBox.addMorph(avatar);
+
+        // Plain text boxes with a flat height per line (kernel CLAUDE.md: a guessed font-based height clips the last line, a measured width does not).
+        var ctx = document.createElement("canvas").getContext("2d");
+        function put(str, y, pt, r, g, b, bold) {
+          ctx.font = (bold ? "bold " : "") + (pt * 4 / 3) + "px 'Atkinson Hyperlegible', Helvetica, Arial, sans-serif";
+          var boxW = Math.max(60, w - avX * 2);
+          var lines = Math.max(1, Math.ceil(ctx.measureText(str).width * 1.08 / (boxW - 8)));
+          var t = new lively.morphic.Text(lively.rect(avX - 4, y, boxW + 8, lines * 18 + 6), str);
+          t.applyStyle({ allowInput: false, selectable: false, fontSize: pt, textColor: Color.rgb(r, g, b),
+            fontWeight: bold ? "bold" : "normal", fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+          t.eventsAreIgnored = true;
+          self._quickInfoBox.addMorph(t);
+          return y + lines * 18 + 8;
+        }
+        var y = avY + AVATAR + 10;
+        y = put("c/" + this._name, y, 13, 30, 30, 30, true);
+        if (this._host) y = put("on " + this._host, y, 10, 110, 110, 118, false);
+        y = put("Private. Read on this device with the keys it holds.", y, 10, 110, 110, 118, false);
+        if (this._localNote) put(this._localNote, y + 6, 10, 150, 95, 10, false);
+        this._disableDragging(this._quickInfoBox);
+      },
+
+      // The two side panels that need a host (rooms, members) say so, in place of drawing nothing. Both are drawn from the boxes' own extents, which
+      // _layout sets, so this runs after the chrome is built and again on a resize.
+      _renderLocalPanels: function () {
+        var ctx = document.createElement("canvas").getContext("2d");
+        ctx.font = (10 * 4 / 3) + "px 'Atkinson Hyperlegible', Helvetica, Arial, sans-serif";
+        [[this._spacesBox, "Rooms", "Rooms are not available for a constellation read on this device yet."],
+         [this._membersBox, "Members", "Who is in this constellation is kept in its log. This screen does not list them yet."]].forEach(function (p) {
+          var box = p[0];
+          if (!box) return;
+          (box.submorphs || []).slice().forEach(function (m) { m.remove(); });
+          var w = Math.max(80, box.getExtent().x - 28);
+          var head = new lively.morphic.Text(lively.rect(10, 12, w + 8, 24), p[1]);
+          head.applyStyle({ allowInput: false, selectable: false, fontSize: 11, textColor: Color.rgb(30, 30, 30), fontWeight: "bold", fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+          head.eventsAreIgnored = true;
+          box.addMorph(head);
+          var lines = Math.max(1, Math.ceil(ctx.measureText(p[2]).width * 1.08 / (w - 8)));
+          var body = new lively.morphic.Text(lively.rect(10, 40, w + 8, lines * 18 + 6), p[2]);
+          body.applyStyle({ allowInput: false, selectable: false, fontSize: 10, textColor: Color.rgb(110, 110, 118), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+          body.eventsAreIgnored = true;
+          box.addMorph(body);
+        });
+      },
+
       _renderQuickInfo: function () {
         var self = this;
+        if (this._local) return this._renderQuickInfoLocal();
         // Map mode: the panel is filled by the constellation map instead of
         // the normal contents. A re-render while it's already showing (a
         // window resize) just re-fits the live map — rebuilding it would
@@ -3492,8 +3608,45 @@ module("lively.identity.ConstellationLounge")
       // Also remembers q so picking a sort option re-fetches under the same
       // search. Stellar/Goosed come back as one server-ranked page (no
       // cursor), so ask for the route's maximum up front.
+      // Read on this device: the shell answers with the posts it could open (LocalIdentity cxFeed). Each row carries the envelope to draw, kept in
+      // _envelopes so the card and its replies are not asked for again. `text` says what could not be shown and is kept for the quick info panel.
+      _takeLocalRows: function (rows) {
+        var self = this;
+        return (rows || []).map(function (r) {
+          if (r && r.objId && r.envelope) self._envelopes[r.objId] = r.envelope;
+          return { objId: r.objId, replies: r.replies || 0 };
+        });
+      },
+
+      _fetchFeedLocal: function () {
+        var self = this;
+        lively.identity.localIdentity.cxFeed(this._address, {}, function (err, data) {
+          if (err) return self._showLocalFeedProblem(err.message || String(err));
+          self._feedCards = self._takeLocalRows(data.postcards);
+          self._feedCursor = data.cursor || null;
+          self._localNote = data.text || "";
+          self._activeIndex = self._feedCards.length ? 0 : -1;
+          self._renderQuickInfo();
+          if (self._feedCards.length) self._showActiveCard();
+          else self._showLocalFeedProblem(data.text || "No postcards in this constellation yet.");
+        });
+      },
+
+      // An empty reel or a feed that could not be read says why in the card's place, in the shell's own words.
+      _showLocalFeedProblem: function (text) {
+        var box = this._frontCardBox;
+        (box.submorphs || []).slice().forEach(function (m) { m.remove(); });
+        if (this._navLabel) this._navLabel.textString = "0 / 0";
+        var ext = box.getExtent();
+        var t = new lively.morphic.Text(lively.rect(24, 24, Math.max(120, ext.x - 48), 120), String(text));
+        t.applyStyle({ allowInput: false, selectable: false, fontSize: 11, textColor: Color.rgb(110, 110, 118), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+        t.eventsAreIgnored = true;
+        box.addMorph(t);
+      },
+
       _fetchFeed: function (q) {
         var self = this;
+        if (this._local) return this._fetchFeedLocal();
         this._feedQuery = q || null;
         var base = lively.identity.did.baseUrl();
         var sort = SORT_PARAMS[this._sortSelection] || null;
@@ -3531,6 +3684,16 @@ module("lively.identity.ConstellationLounge")
       _maybeLoadMore: function (thenDo) {
         if (!this._feedCursor) return thenDo(false);
         var self = this;
+        if (this._local) {
+          return lively.identity.localIdentity.cxFeed(this._address, { cursor: this._feedCursor }, function (err, data) {
+            if (err) return thenDo(false);
+            var more = self._takeLocalRows(data.postcards);
+            self._feedCards = self._feedCards.concat(more);
+            self._feedCursor = data.cursor || null;
+            if (self._scrollListBox) self._renderScrollList();
+            thenDo(more.length > 0);
+          });
+        }
         var base = lively.identity.did.baseUrl();
         var url = base + "/c/" + encodeURIComponent(this._name) + "/feed?limit=20&cursor=" + encodeURIComponent(this._feedCursor);
         var xhr = new XMLHttpRequest();
@@ -3840,6 +4003,17 @@ module("lively.identity.ConstellationLounge")
       },
 
       _fetchEnvelope: function (objId, thenDo) {
+        if (this._local) {
+          // A feed or replies answer already carried it; otherwise the shell is asked for the one post (it may be under a key not held: its words come back).
+          var held = this._envelopes[objId];
+          if (held) return thenDo(null, held);
+          var self = this;
+          return lively.identity.localIdentity.cxCard(this._address, objId, function (err, r) {
+            if (err || !r || !r.postcard || !r.postcard.envelope) return thenDo(err || new Error("no such post"));
+            self._envelopes[objId] = r.postcard.envelope;
+            thenDo(null, r.postcard.envelope);
+          });
+        }
         var base = lively.identity.did.baseUrl();
         var xhr = new XMLHttpRequest();
         xhr.open("GET", base + "/c/" + encodeURIComponent(this._name) + "/" + encodeURIComponent(objId), true);
@@ -3858,8 +4032,16 @@ module("lively.identity.ConstellationLounge")
       // _resolveHandlesForDids use. Calls thenDo(handle|null) — never
       // thenDo(err, ...), since a lookup failure just means the caller
       // falls back to whatever null-handle behavior it already has.
+      // Read on this device a person has no handle: the person's own label for oneself, and the short form of a DID for anybody else.
+      _localName: function (did) {
+        var user = lively.identity.did.currentUser();
+        if (user && user.did === did) return lively.identity.did.displayHandle() || lively.identity.localIdentity.shortDid(did);
+        return lively.identity.localIdentity.shortDid(did);
+      },
+
       _resolveHandle: function (did, thenDo) {
         if (!did) return thenDo(null);
+        if (this._local) return thenDo(this._localName(did));
         var qi = this._quickInfo || {};
         if (qi.memberHandles && qi.memberHandles[did]) return thenDo(qi.memberHandles[did]);
         var base = lively.identity.did.baseUrl();
@@ -4212,7 +4394,7 @@ module("lively.identity.ConstellationLounge")
         y += 10;
 
         if (!mt.replies.length) {
-          var empty = lively.morphic.Text.makeLabel("No comments yet — be the first to reply.", { fontSize: 12, textColor: Color.gray });
+          var empty = lively.morphic.Text.makeLabel(this._local ? "No comments yet." : "No comments yet — be the first to reply.", { fontSize: 12, textColor: Color.gray });
           empty.setPosition(lively.pt(COMMENT_PAD_X, y));
           empty.setExtent(lively.pt(w, 16));
           container.addMorph(empty);
@@ -4553,6 +4735,17 @@ module("lively.identity.ConstellationLounge")
       // reading IdentityServer.js — only req.params.objId is read), so a
       // placeholder handle segment is used rather than resolving a real one.
       _fetchReplies: function (objId, thenDo) {
+        if (this._local) {
+          var self = this;
+          return lively.identity.localIdentity.cxReplies(this._address, objId, { limit: 50 }, function (err, data) {
+            if (err) return thenDo(err);
+            // The thread reads `did` and `created` off a reply; the body is read from its envelope, which came with it.
+            thenDo(null, (data.postcards || []).map(function (r) {
+              self._envelopes[r.objId] = r.envelope;
+              return { objId: r.objId, did: r.envelope.did, created: r.envelope.created, replies: r.replies || 0 };
+            }));
+          });
+        }
         var base = lively.identity.did.baseUrl();
         var xhr = new XMLHttpRequest();
         xhr.open("GET", base + "/@_/" + encodeURIComponent(objId) + "/replies?limit=50", true);
@@ -4628,6 +4821,10 @@ module("lively.identity.ConstellationLounge")
         var qi = this._quickInfo || {};
         var known = {};
         var unknown = [];
+        if (this._local) {
+          dids.forEach(function (did) { known[did] = self._localName(did); });
+          return thenDo(known);
+        }
         dids.forEach(function (did) {
           if (qi.memberHandles && qi.memberHandles[did]) known[did] = qi.memberHandles[did];
           else if (self._didHandleCache[did]) known[did] = self._didHandleCache[did];
@@ -4685,7 +4882,7 @@ module("lively.identity.ConstellationLounge")
         y += 10;
 
         if (!this._threadReplies.length) {
-          var empty = lively.morphic.Text.makeLabel("No comments yet — be the first to reply.", { fontSize: 12, textColor: Color.gray });
+          var empty = lively.morphic.Text.makeLabel(this._local ? "No comments yet." : "No comments yet — be the first to reply.", { fontSize: 12, textColor: Color.gray });
           empty.setPosition(lively.pt(COMMENT_PAD_X, y));
           empty.setExtent(lively.pt(w, 16));
           container.addMorph(empty);
@@ -4808,7 +5005,8 @@ module("lively.identity.ConstellationLounge")
 
         var actionsY = y + 20 + bodyH + 4;
         var actionsX = textX;
-        if (lively.identity.did.currentUser()) {
+        // Read on this device there is no composer to open, so no Reply button either (only "Replies", which shows what is under a comment).
+        if (lively.identity.did.currentUser() && !self._local) {
           var replyBtn = self._buildIconLabel("reply", "Reply", COMMENT_META_COLOR, function () {
             self._replyBoxOpenFor = (self._replyBoxOpenFor === reply.objId) ? null : reply.objId;
             self._renderThreadTree();
@@ -5120,7 +5318,8 @@ module("lively.identity.ConstellationLounge")
       // so expanding an unrelated comment elsewhere in the tree doesn't
       // erase what's being composed here.
       _renderComposerIfSignedIn: function (container, key, parentObjId, x, y, w, placeholderText) {
-        if (!lively.identity.did.currentUser() || !parentObjId) return y;
+        // Read on this device nothing can be written from here yet (the shell's cx.post is not drawn): no composer.
+        if (this._local || !lively.identity.did.currentUser() || !parentObjId) return y;
         var self = this;
         var isRoot = key === "ROOT";
         var PAD = 14, TOOLBAR_H = 30, BOTTOM_PAD = 12, PREVIEW_H = 48;
@@ -5538,6 +5737,7 @@ module("lively.identity.ConstellationLounge")
 
     "members", {
       _renderMemberList: function () {
+        if (this._local) return this._renderLocalPanels();
         (this._membersBox.submorphs || []).slice().forEach(function (m) { m.remove(); });
         var qi = this._quickInfo || {};
         var handles = qi.memberHandles || {};
@@ -5952,6 +6152,12 @@ module("lively.identity.ConstellationLounge")
       open: function (name) {
         var controller = new lively.identity.ConstellationLoungeController();
         controller.open(name);
+        return controller;
+      },
+      // A private constellation read on this device (keo): opts { address }. Called by keo's own boot code once the shell has said which one.
+      openLocal: function (opts) {
+        var controller = new lively.identity.ConstellationLoungeController();
+        controller.openLocal(opts);
         return controller;
       },
     };

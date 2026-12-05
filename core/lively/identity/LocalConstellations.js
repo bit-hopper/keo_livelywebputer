@@ -392,8 +392,10 @@ module("lively.identity.LocalConstellations")
               row.addMorph(self._ico("groups", 12, 6, 18, 204, 0, 87));
               // the Remove pill, then the state (icon and its words) to the left of it, both on the address line
               var rmX = rw - 12 - 62;
+              // A row whose keys are open on this device can be read: an Open pill sits between the state and Remove (the lounge, a world of its own)
+              var openW = rec.state === "open" ? 54 : 0;
               var labW = self._textW(rec.label, 10, true) + 12;
-              var labX = rmX - 10 - labW;
+              var labX = rmX - openW - 10 - labW;
               row.addMorph(self._txt(rec.address, 42, 4, Math.max(80, labX - 16 - 42), 20, 12, 30, 30, 30, true));
               row.addMorph(self._ico(meta.icon, labX - 18, 5, 14, meta.rgb[0], meta.rgb[1], meta.rgb[2]));
               var lab = self._txt(rec.label, labX, 6, labW, 18, 10, meta.rgb[0], meta.rgb[1], meta.rgb[2], true);
@@ -425,6 +427,16 @@ module("lively.identity.LocalConstellations")
                   lively.bindings.connect(ad, "fire", ad, "doAction");
                   if (self._busy) ad.setActive(false);
                 }
+              }
+              if (openW) {
+                var op = self._pill(row, "Open", rmX - openW + 2, 4, 48, "pink", "cxLounge", 22);
+                op._address = rec.address;
+                op.addScript(function doAction() {
+                  var win = lively.identity.LocalConstellations.windowOf(this);
+                  if (win) win._doOpenLounge(this._address);
+                });
+                lively.bindings.connect(op, "fire", op, "doAction");
+                if (self._busy) op.setActive(false);
               }
               var rm = self._pill(row, "Remove", rmX, 4, 62, "plain", "cxRemove", 22);
               rm._address = rec.address;
@@ -677,6 +689,16 @@ module("lively.identity.LocalConstellations")
           if (err) { self._busy = false; self._note = self._noteFor(err); self.load(); return; }
           if (res && res.due === false) { self._wrote("No key was due in " + address + "."); return; }
           self._wrote("The key of " + address + " is given to " + res.people + (res.people === 1 ? " person." : " people."));
+        });
+      },
+
+      // "Open" on a row whose keys are open here: the lounge, a world of its own, as a page of the wiki is. The shell checks the address is on the list and, if
+      // it moves the world, this window goes with the world it was in; a refusal comes back as a sentence in the note.
+      _doOpenLounge: function _doOpenLounge(address) {
+        var self = this;
+        if (self._busy || !address) return;
+        lively.identity.localIdentity.loungeGo(address, function (err) {
+          if (err) { self._note = self._noteFor(err); self._render(); }
         });
       },
 

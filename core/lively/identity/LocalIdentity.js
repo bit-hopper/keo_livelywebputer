@@ -383,6 +383,17 @@ module("lively.identity.LocalIdentity")
       cxJoin: function cxJoin(address, thenDo) { this._run("cx.join", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
       cxInvite: function cxInvite(address, did, thenDo) { this._run("cx.invite", { address: address, did: did }, CEREMONY_TIMEOUT_MS, thenDo); },
       cxKeychange: function cxKeychange(address, thenDo) { this._run("cx.keychange", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
+      // Reading the postcards of a private constellation on the person's list (the shell opens them with the keys held on this device; shell/keo-cxfeed.js).
+      // Nothing is asked of the person and no passkey is used; the shell contacts only a host that is on the list. `address` is the row's address.
+      //   cxFeed(address, { limit, cursor }) -> { postcards: [{ objId, replies, envelope }], cursor, text, address }   newest first; `envelope` is what PostCardView
+      //                        draws (not signed, `local` is true); `cursor` is null at the end; `text` says in words what could not be shown
+      //   cxCard(address, id)                -> { postcard: { objId, replies, envelope }, address }   one post
+      //   cxReplies(address, id, { limit, cursor }) -> { postcards, cursor, text, address }   the replies to one post, oldest first
+      //   loungeGo(address)  moves the world to the constellation's lounge (a world of its own, like the wiki's index); the shell checks the address is on the list
+      cxFeed: function cxFeed(address, o, thenDo) { o = o || {}; this._run("cx.feed", { address: address, limit: o.limit, cursor: o.cursor }, 90000, thenDo); },
+      cxCard: function cxCard(address, id, thenDo) { this._run("cx.card", { address: address, id: id }, 90000, thenDo); },
+      cxReplies: function cxReplies(address, id, o, thenDo) { o = o || {}; this._run("cx.replies", { address: address, id: id, limit: o.limit, cursor: o.cursor }, 90000, thenDo); },
+      loungeGo: function loungeGo(address, thenDo) { this._run("world.go", { kind: "lounge", address: address }, 120000, thenDo || function () {}); },
       profileEnvelope: function profileEnvelope(thenDo) {
         var user = lively.identity.did.currentUser();
         this.profileGet(function (err, r) {

@@ -916,7 +916,7 @@ module("lively.identity.PostCardView")
         _checkCollectionsState: function () {
           var self = this;
           var user = lively.identity.did.currentUser();
-          if (!user) return;
+          if (!user || this._local) return;
           var base = lively.identity.did.baseUrl();
           var xhr = new XMLHttpRequest();
           xhr.open("GET", base + "/@" + user.handle + "/collections/" + encodeURIComponent(this._objId));
@@ -1046,6 +1046,10 @@ module("lively.identity.PostCardView")
       {
         _renderEnvelope: function (envelope) {
           this._envelope = envelope;
+          // A card the keo shell opened from a private constellation's log on this device (`envelope.local`, made by the shell for drawing, signed by
+          // nobody): everything below that would ask a host about it (reactions, the author's profile and host, collections, the signature badge, the
+          // more menu) is left out, since there is no host to ask and nothing to verify against one.
+          this._local = envelope.local === true;
           var user = lively.identity.did.currentUser();
           this._isOwner = !!(user && user.did === envelope.did);
           // Reset (not just left stale) so a reused view instance (e.g. the
@@ -1076,10 +1080,20 @@ module("lively.identity.PostCardView")
             this._renderBackStamps(
               envelope.visibility === "public" && envelope.record ? envelope.record.payload : null,
             );
-            this._verify(envelope);
+            if (this._local) this._showLocalBadge();
+            else this._verify(envelope);
           }
+          if (this._local && this._moreBtn) this._moreBtn.style.display = "none";
           this._renderReactionsFooter(envelope);
           this._checkCollectionsState();
+        },
+
+        // What the back of a local card says in place of a signature check: it was opened with the group's key this device holds, and who wrote it is
+        // what the constellation's log says (the shell checked that). It does not say "Verified": no signature of the card itself is shown here.
+        _showLocalBadge: function () {
+          if (!this._verifyBadgeEl) return;
+          this._verifyBadgeEl.textContent = "Opened with this constellation's key";
+          this._verifyBadgeEl.style.color = "#2a7";
         },
 
         // Approve/Decline for a constellation-join-request card
@@ -1255,7 +1269,7 @@ module("lively.identity.PostCardView")
           var handle = this._handle;
           var fallbackSeed = handle || (this._envelope && this._envelope.did) || "";
           this._avatarImgEl.src = lively.identity.postCardUtils.identiconDataUrl(fallbackSeed, 32);
-          if (!handle) return;
+          if (!handle || this._local) return;
 
           var base = lively.identity.did.baseUrl();
           fetch(base + "/@" + encodeURIComponent(handle) + "/profile", { credentials: "include" })
@@ -1674,7 +1688,7 @@ module("lively.identity.PostCardView")
             this._hostEl = v;
           }
           var handle = this._handle;
-          if (!handle) return;
+          if (!handle || this._local) return;
           var cache = lively.identity.PostCardView._homeHosts || (lively.identity.PostCardView._homeHosts = {});
           function show(host) {
             if (!host || self._envelope !== envelope || !self._hostRowEl) return;
@@ -1769,7 +1783,13 @@ module("lively.identity.PostCardView")
         // that actually lists a user's own authored cards is that mailbox
         // tab.
         _renderReactionsFooter: function (envelope) {
-          var reactionsOn = !(envelope.state && envelope.state.reactionsEnabled === false);
+          // A local card has no host to keep reactions: no footer (a comment chip is not offered either; the lounge shows the replies itself).
+          var reactionsOn = !this._local && !(envelope.state && envelope.state.reactionsEnabled === false);
+          if (this._local) {
+            this._footerEl.style.display = "none";
+            this._pillsWrapEl.innerHTML = "";
+            return;
+          }
 
           // Compact mode (and a full card opted into showCommentChip --
           // ConstellationLounge.js's Scroll view) always shows the footer,
