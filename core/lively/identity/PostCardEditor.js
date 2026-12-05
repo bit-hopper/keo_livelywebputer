@@ -118,7 +118,7 @@ module('lively.identity.PostCardEditor')
 
     'serialization', {
       doNotSerialize: ['editorView', 'yDoc', 'wsProvider', '_saveTimer', '_pmContainer', '_previewEl', '_contentLoadStarted', '_backBar', '_backDiv', '_backFace', '_stampLayer', '_stampEls',
-        '_saveInFlight', '_saveRerun', '_saveWaiters', '_pendingPrefill'],
+        '_saveInFlight', '_saveRerun', '_saveWaiters', '_pendingPrefill', '_onPosted', '_posting', '_postBtn'],
     },
 
     // ─── initialization ──────────────────────────────────────────────────────────
@@ -311,6 +311,9 @@ module('lively.identity.PostCardEditor')
       // public card's title is its first line). pmDiv's top offset follows it.
       _TITLE_ROW_HEIGHT: 84,
 
+      // The longest title the shell takes for a card written on this device (keoCxPost MAX_TITLE).
+      _LOCAL_TITLE_MAX: 200,
+
       // Reserved bottom padding on pmDiv so real content never renders
       // underneath the floating action cluster (which hovers over the
       // content area rather than reserving its own docked strip).
@@ -378,7 +381,7 @@ module('lively.identity.PostCardEditor')
         // Delete, which ProseMirror deliberately leaves to native contenteditable
         // handling — see prosemirror-view's captureKeyDown) silently don't work.
         var pmDiv = document.createElement('div');
-        pmDiv.className = 'lively-postcard-editor-container selectable';
+        pmDiv.className = 'lively-postcard-editor-container selectable' + (this._localMode ? ' pce-local' : '');
         pmDiv.style.cssText = [
           'position:absolute',
           'top:' + this._TOOLBAR_HEIGHT + 'px',
@@ -398,8 +401,9 @@ module('lively.identity.PostCardEditor')
         this._updateTitleRow();
 
         // Back-of-card stamp arranger (hidden until _showBackView) — a plain
-        // DOM sibling of pmDiv, same event-isolation treatment below.
-        this._buildBackView(shapeNode);
+        // DOM sibling of pmDiv, same event-isolation treatment below. A card
+        // written on this device (_localMode) has no back: stamps are uploads.
+        if (!this._localMode) this._buildBackView(shapeNode);
 
         // Floating action cluster (Location/status/Send/Save) — appended
         // after pmDiv so it paints on top in source order, hovering over
@@ -414,6 +418,16 @@ module('lively.identity.PostCardEditor')
             '.lively-postcard-editor-container .ProseMirror > :first-child {' +
             '  font-size:20px;font-weight:bold;margin-bottom:8px;' +
             '}' +
+            // A card written on this device has its own title row, so its first line is
+            // not the title and is not drawn as one.
+            '.lively-postcard-editor-container.pce-local .ProseMirror > :first-child {' +
+            '  font-size:inherit;font-weight:inherit;margin-bottom:0;' +
+            '}' +
+            // The status line of a local card says why a post was refused, in a sentence.
+            '.pce-status-text.pce-status-wide{max-width:380px;font-size:11px;white-space:normal;' +
+            'overflow:visible;text-overflow:clip;line-height:1.3;}' +
+            '.pce-status-text.pce-status-error{color:#b00020;}' +
+            '.pce-pill-btn.pce-pill-busy{opacity:.55;cursor:default;}' +
             '.lively-postcard-image{max-width:100%;max-height:320px;vertical-align:middle;' +
             'border-radius:4px;}' +
             '.lively-postcard-video{display:block;width:100%;max-height:480px;object-fit:contain;background:#000;border-radius:4px;}' +
@@ -529,7 +543,7 @@ module('lively.identity.PostCardEditor')
         ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick'].forEach(function (t) {
           pmDiv.addEventListener(t, function (e) { e.stopPropagation(); });
         });
-        [this._backDiv, this._backBar].forEach(function (el) {
+        [this._backDiv, this._backBar].filter(Boolean).forEach(function (el) {
           ['keydown', 'keyup', 'keypress', 'input', 'mousedown', 'mousemove', 'mouseup', 'click', 'dblclick'].forEach(function (t) {
             el.addEventListener(t, function (e) { e.stopPropagation(); });
           });
@@ -559,8 +573,9 @@ module('lively.identity.PostCardEditor')
         ];
         var insertDefs = [
           { icon: 'link',              title: 'Insert/remove link', cmd: 'link' },
-          { icon: 'attach_file',       title: 'Upload attachment',  cmd: 'attachment' },
         ];
+        // An attachment is an upload to a host: a card written on this device carries none.
+        if (!this._localMode) insertDefs.push({ icon: 'attach_file', title: 'Upload attachment', cmd: 'attachment' });
         var alignDefs = [
           { icon: 'format_align_left',    title: 'Align left',   cmd: 'setAlign', align: 'left' },
           { icon: 'format_align_center',  title: 'Align center', cmd: 'setAlign', align: 'center' },
@@ -676,8 +691,11 @@ module('lively.identity.PostCardEditor')
         addButtons(rowB, blockDefs);
         addDivider(rowB);
         addButtons(rowB, indentDefs);
-        addDivider(rowB);
-        addButtons(rowB, embedDefs);
+        // Parts and math have no place in a card written on this device (the card rules refuse them).
+        if (!this._localMode) {
+          addDivider(rowB);
+          addButtons(rowB, embedDefs);
+        }
       },
 
       // Styles dropdown: Normal text + Heading 1–6. Applies to every
@@ -963,6 +981,11 @@ module('lively.identity.PostCardEditor')
         actionsDiv.appendChild(previewBtn);
         this._previewBtn = previewBtn;
 
+        // A card written on this device has only the preview, a status line and Post: no
+        // location, audience, Quiet, Send or Save (nothing is saved or sent anywhere but
+        // the constellation), and no back of card.
+        if (this._localMode) return this._buildLocalActions(actionsDiv);
+
         // Opt-in coarse location tag (~5.5km cell, never more precise —
         // see PostCardUtils.js's encodeLocation) — click attaches your
         // current location, click again (once attached) to remove it.
@@ -1058,6 +1081,31 @@ module('lively.identity.PostCardEditor')
           });
           backActions.appendChild(btn);
         });
+      },
+
+      // The status line and the Post pill of a card written on this device (_localMode).
+      // The status line is wide and wraps, because it is where the sentence of a refusal goes.
+      _buildLocalActions: function (actionsDiv) {
+        var self = this;
+        var statusSpan = document.createElement('span');
+        statusSpan.className = 'pce-status-text pce-status-wide';
+        actionsDiv.appendChild(statusSpan);
+        this._statusEl = statusSpan;
+
+        var postBtn = document.createElement('button');
+        postBtn.className = 'pce-pill-btn pce-pill-solid';
+        postBtn.title = 'Post this card to the constellation. You are asked to confirm first.';
+        var postIcon = document.createElement('span');
+        postIcon.className = 'pce-pill-glyph';
+        postIcon.textContent = 'send';
+        postBtn.appendChild(postIcon);
+        postBtn.appendChild(document.createTextNode('Post'));
+        postBtn.addEventListener('mousedown', function (e) {
+          e.preventDefault(); e.stopPropagation();
+          self._postLocal();
+        });
+        actionsDiv.appendChild(postBtn);
+        this._postBtn = postBtn;
       },
 
       // Reflects the current selection's formatting into the toolbar: active
@@ -1201,13 +1249,15 @@ module('lively.identity.PostCardEditor')
         badgeIcon.style.cssText = 'font-size:14px;line-height:1;';
         badge.appendChild(badgeIcon);
         badge.appendChild(document.createTextNode('Not encrypted'));
-        line.appendChild(badge);
+        // On this device the title travels inside the sealed card, so the badge that says
+        // "not encrypted" would be untrue.
+        if (!this._localMode) line.appendChild(badge);
 
         var input = document.createElement('input');
         input.type = 'text';
-        input.maxLength = 120;
-        input.placeholder = 'Optional. Name this card so you can find it again';
-        input.setAttribute('aria-label', 'Card title (not encrypted)');
+        input.maxLength = this._localMode ? this._LOCAL_TITLE_MAX : 120;
+        input.placeholder = this._localMode ? 'Optional. A line that names this card' : 'Optional. Name this card so you can find it again';
+        input.setAttribute('aria-label', this._localMode ? 'Card title' : 'Card title (not encrypted)');
         input.style.cssText = 'flex:1 1 auto;min-width:0;height:30px;box-sizing:border-box;padding:0 10px;font:13px sans-serif;' +
           'color:#2a2438;border:1px solid #e0d2a8;border-radius:8px;outline:none;background:#fff;user-select:text;';
         input.addEventListener('focus', function () { input.style.borderColor = '#CC0057'; });
@@ -1219,13 +1269,15 @@ module('lively.identity.PostCardEditor')
 
         var useFirst = document.createElement('button');
         useFirst.textContent = 'Use first line';
-        useFirst.title = 'Copy the first line of the card into the title (it will then be stored unencrypted)';
+        useFirst.title = this._localMode
+          ? 'Copy the first line of the card into the title'
+          : 'Copy the first line of the card into the title (it will then be stored unencrypted)';
         useFirst.style.cssText = 'flex:0 0 auto;height:26px;padding:0 10px;border:1px solid #e0d2a8;border-radius:13px;' +
           'background:#fff;color:#5a4a1a;font-size:11px;cursor:pointer;';
         useFirst.addEventListener('mousedown', function (e) {
           e.preventDefault(); e.stopPropagation();
           var first = self.editorView && self.editorView.state.doc.firstChild;
-          var text = first ? first.textContent.trim().slice(0, 120) : '';
+          var text = first ? first.textContent.trim().slice(0, self._localMode ? self._LOCAL_TITLE_MAX : 120) : '';
           if (!text) return self._setStatus('The first line is empty');
           input.value = text;
           self._setTitle(text);
@@ -1266,14 +1318,17 @@ module('lively.identity.PostCardEditor')
         // A read-only or frozen card hides the row and has already laid out its own content
         // area (_applyReadOnlyMode); do not move it.
         if (this._canEdit === false) { row.style.display = 'none'; return; }
-        var show = this._visibility !== 'public';
+        var show = this._localMode || this._visibility !== 'public';
         row.style.display = show ? '' : 'none';
         if (this._pmContainer) {
           this._pmContainer.style.top = (this._TOOLBAR_HEIGHT + (show ? this._TITLE_ROW_HEIGHT : 0)) + 'px';
         }
         if (!show) return;
         if (this._titleInput && this._titleInput.value !== (this._title || '')) this._titleInput.value = this._title || '';
-        if (this._titleNote) {
+        if (this._titleNote && this._localMode) {
+          this._titleNote.textContent = 'The title is sealed with the rest of the card: only the members of this constellation can read it.';
+          this._titleNote.style.fontWeight = (this._title || '').trim() ? '600' : '400';
+        } else if (this._titleNote) {
           var who = this._sharedWithOthers() ? 'the server and everyone you share this card with' : 'the server';
           this._titleNote.textContent = 'Searchable in your mailbox. Stored in the clear, so ' + who +
             ' can read it. The text of the card stays encrypted.';
@@ -1684,6 +1739,8 @@ module('lively.identity.PostCardEditor')
           self._attachEditor();
           self._connectSync();
           self._applyPrefill();
+          // _ensureRuntime said "Loading…" while the editor's script came in; nothing else takes it away.
+          if (self._localMode) self._setLocalStatus('');
         });
       },
 
@@ -1861,7 +1918,6 @@ module('lively.identity.PostCardEditor')
           plugins = [
             prosemirror.history.history(),
             this._buildHighlightPlugin(prosemirror),
-            this._buildLinkPreviewPlugin(prosemirror),
             prosemirror.keymap.keymap({
               'Mod-z': prosemirror.history.undo,
               'Mod-y': prosemirror.history.redo,
@@ -1870,6 +1926,9 @@ module('lively.identity.PostCardEditor')
             prosemirror.keymap.keymap({ 'Shift-Enter': hardBreakCmd }),
             prosemirror.keymap.keymap(prosemirror.commands.baseKeymap),
           ];
+          // The link-preview plugin asks a server about every web address typed; a card written
+          // on this device asks nobody (and the card rules refuse a link preview anyway).
+          if (!this._localMode) plugins.splice(2, 0, this._buildLinkPreviewPlugin(prosemirror));
         }
 
         // List-aware keymaps: Enter splits list items, Tab sinks/lifts them.
@@ -2762,6 +2821,7 @@ module('lively.identity.PostCardEditor')
     'autosave', {
 
       _scheduleSave: function () {
+        if (this._localMode) return; // a card written on this device is posted, never saved
         if (!this._userHasEdited) return; // skip ySyncPlugin init transaction
         var self = this;
         clearTimeout(this._saveTimer);
@@ -2780,6 +2840,12 @@ module('lively.identity.PostCardEditor')
         // actually accept.
         if (!this._canEdit) return;
         this._userHasEdited = true;
+        // Cut here, not at the many callers: a card written on this device (_localMode) is never
+        // saved, so there is no autosave to start. An edit does clear an old refusal.
+        if (this._localMode) {
+          if (this._statusIsError) this._setLocalStatus('');
+          return;
+        }
         this._scheduleSave();
       },
 
@@ -2799,6 +2865,8 @@ module('lively.identity.PostCardEditor')
       // its edits (so _doSend's reseal still sees the stored recipients).
       _saveNow: function (callback) {
         clearTimeout(this._saveTimer);
+        // Nothing here may reach a server (the save path is server-shaped): say so to a caller that waits.
+        if (this._localMode) { if (callback) callback(new Error('A card written on this device is posted, not saved.')); return; }
         var self = this;
         // _saveInFlight holds the start time rather than true: a save whose
         // chain never calls back (an exception mid-serialize) would otherwise
@@ -4576,6 +4644,8 @@ module('lively.identity.PostCardEditor')
         this._pmContainer.style.visibility = 'hidden';
         this._previewEl = el;
         if (this._previewBtn) this._previewBtn.classList.add('pce-active');
+        // Parts and attachments are fetched from a host; a card written on this device has none.
+        if (this._localMode) return;
         utils.hydrateEmbeddedParts(el);
         utils.hydrateAttachments(el, this._handle, this._attachments || []);
       },
@@ -5077,6 +5147,46 @@ module('lively.identity.PostCardEditor')
         this._setStatus('Error');
       },
 
+      // Status line of a card written on this device: a sentence, in the error colour when
+      // it says something went wrong. The full text is also the tooltip.
+      _setLocalStatus: function (msg, isError) {
+        this._statusIsError = !!(isError && msg);
+        this._setStatus(msg);
+        if (this._statusEl) {
+          this._statusEl.classList.toggle('pce-status-error', this._statusIsError);
+          this._statusEl.title = msg || '';
+        }
+      },
+
+      // Post, for a card written on this device (newLocalCard). Builds the card the shell's rules
+      // take, {v, kind, title, doc}, and asks the shell to post it (cx.post). The shell checks the
+      // card, asks the person its own question and seals it under the group key held on this device;
+      // none of that is done here, and nothing is sent anywhere else. A refusal, or a "No", comes back
+      // as a sentence: it goes in the status line and the editor stays open with the text as it was.
+      // Only a post the host took closes the editor.
+      _postLocal: function () {
+        var self = this;
+        if (!this._localMode || this._posting) return;
+        if (!this.editorView) return this._setLocalStatus('The editor is not ready yet.', true);
+        var localIdentity = lively.identity.localIdentity;
+        if (!localIdentity || !localIdentity.isAvailable()) {
+          return this._setLocalStatus('Posting needs the keo app: there is no shell to ask.', true);
+        }
+        var card = { v: 1, kind: 'postcard', title: (this._title || '').trim(), doc: this.editorView.state.doc.toJSON() };
+        this._posting = true;
+        if (this._postBtn) this._postBtn.classList.add('pce-pill-busy');
+        this._setLocalStatus('Waiting for your answer…');
+        localIdentity.cxPost(this._localAddress, card, function (err, result) {
+          self._posting = false;
+          if (self._postBtn) self._postBtn.classList.remove('pce-pill-busy');
+          if (err) return self._setLocalStatus((err && err.message) || 'The card was not posted.', true);
+          self._setLocalStatus('Posted');
+          var onPosted = self._onPosted;
+          if (onPosted) { try { onPosted(result); } catch (e) { console.error('[PostCardEditor] onPosted:', e && e.message); } }
+          self._closeEditor();
+        });
+      },
+
     });
 
     // ─── window chrome accent ────────────────────────────────────────────────────
@@ -5177,6 +5287,36 @@ module('lively.identity.PostCardEditor')
           editor._recipientHandles = [opts.recipientHandle];
           editor._presetRecipient = opts.recipientHandle;
           editor._updateVisibilityBtn();
+        }
+        return editor;
+      },
+
+      // A new postcard written ON THIS DEVICE for a private constellation on the person's list
+      // (the lounge's "+ Postcard"). `address` is the constellation's address, as the Constellations
+      // window lists it. The editor is the same one, with no server in it: nothing is saved (no
+      // autosave, no objId), there is no Send, Save, Location, audience, Quiet, back of card,
+      // attachment, part, math or link preview. The title row stays (one line, up to 200 characters).
+      // Post builds {v:1, kind:'postcard', title, doc} and asks the shell (LocalIdentity.cxPost);
+      // the shell asks its own question. opts.onPosted(result) runs once the host took the card,
+      // result being { address, id, seq }; the editor then closes. opts.target as for newCard.
+      newLocalCard: function (address, options) {
+        var opts = options || {};
+        if (typeof address !== 'string' || !address) throw new Error('newLocalCard needs the address of a constellation');
+        var editor = new lively.identity.PostCardEditor(lively.rect(0, 0, 785, 520));
+        // _handle only has to be set (see prepareForNewRenderContext): nothing in this mode reads it.
+        editor._handle = 'local';
+        editor._objId = null;
+        editor._isNew = true;
+        editor._constellation = null;
+        editor._localMode = true;
+        editor._localAddress = address;
+        editor._onPosted = typeof opts.onPosted === 'function' ? opts.onPosted : null;
+        if (opts.target) {
+          opts.target.addMorph(editor);
+          editor._setup();
+        } else {
+          this._openInCenteredWindow(editor, 'New postcard');
+          editor._setup();
         }
         return editor;
       },

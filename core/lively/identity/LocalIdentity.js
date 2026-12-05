@@ -393,6 +393,12 @@ module("lively.identity.LocalIdentity")
       cxFeed: function cxFeed(address, o, thenDo) { o = o || {}; this._run("cx.feed", { address: address, limit: o.limit, cursor: o.cursor }, 90000, thenDo); },
       cxCard: function cxCard(address, id, thenDo) { this._run("cx.card", { address: address, id: id }, 90000, thenDo); },
       cxReplies: function cxReplies(address, id, o, thenDo) { o = o || {}; this._run("cx.replies", { address: address, id: id, limit: o.limit, cursor: o.cursor }, 90000, thenDo); },
+      // Writing a postcard into a private constellation on the person's list (shell/keo-cxwrite.js post). The card is { v: 1, kind: "postcard", title, doc }
+      // (plus replyTo: { id } for a reply). The shell checks it, puts a question to the person (drawn by the shell), and only after
+      // a "yes" seals it under the group key held on this device and sends it, so the ceremony's timeout applies. A refusal or a "No" comes back as an error
+      // whose message is a sentence. What comes back is an address, the post's id and its number: never a key.
+      //   cxPost(address, card) -> { address, id, seq }
+      cxPost: function cxPost(address, card, thenDo) { this._run("cx.post", { address: address, card: card }, CEREMONY_TIMEOUT_MS, thenDo); },
       loungeGo: function loungeGo(address, thenDo) { this._run("world.go", { kind: "lounge", address: address }, 120000, thenDo || function () {}); },
       profileEnvelope: function profileEnvelope(thenDo) {
         var user = lively.identity.did.currentUser();
