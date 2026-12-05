@@ -350,6 +350,10 @@ module("lively.identity.ConstellationLounge")
         this._address = null;      // the constellation's address as the shell lists it (host/c/name)
         this._envelopes = {};      // objId -> the envelope a feed or replies answer carried, so a card is not asked for twice
         this._localNote = "";      // what the shell says could not be shown (posts under a key not held, and so on)
+        // Writing on this device (a "+ Postcard" and plain-text replies, both through the shell's cx.post) is its own flag: _canWrite stays false there,
+        // because the other things it opens up (an event card's RSVP, rooms) are not built for a constellation read on this device.
+        this._localCanPost = false;
+        this._localStatus = {};    // composer key -> the shell's sentence about the last refused or declined post from it
       },
     },
 
@@ -372,6 +376,9 @@ module("lively.identity.ConstellationLounge")
         this._host = m ? m[1] : "";
         this._name = m ? m[2] : address;
         this._canWrite = false;
+        // Only a constellation whose keys are open is opened here (the Constellations window's Open button), so posting is offered; the shell still
+        // asks the person first and says in words why a post is refused.
+        this._localCanPost = true;
         this._isController = false;
         this._quickInfo = { visibility: "private" };
         this._start();
@@ -622,6 +629,15 @@ module("lively.identity.ConstellationLounge")
         // label to protect from looking cramped against its neighbors.
         var createBtnFitsCircle = (createGapEnd - createGapStart) >= CREATE_BTN_CIRCLE_W + GUTTER;
         var createBtnCircleX = createGapStart + (createGapEnd - createGapStart - CREATE_BTN_CIRCLE_W) / 2;
+        if (this._local) {
+          // Read on this device the search row is hidden and its gap is not left (the search box is pushed against the members column), so the button
+          // takes the empty row itself: its left edge on the about panel's, the full pill if it fits before the members column, else the circle.
+          var localRoom = membersX - GUTTER - rightColX;
+          createBtnX = rightColX;
+          createBtnFits = localRoom >= createBtnW;
+          createBtnCircleX = rightColX;
+          createBtnFitsCircle = localRoom >= CREATE_BTN_CIRCLE_W;
+        }
 
         // Sort-by sits in the gap between the postcard's top-right corner
         // and the search box's left edge, same row; the Reel/Scroll view
@@ -661,11 +677,11 @@ module("lively.identity.ConstellationLounge")
           // checks rather than letting this overwrite it unconditionally.
           // Two-step degrade: full pill if it fits, else the compact "+"
           // circle if THAT fits, else hidden entirely.
-          if (!!this._canWrite && g.createBtnFits) {
+          if (this._mayPostcard() && g.createBtnFits) {
             this._createPostcardBtn.setPosition(lively.pt(g.createBtnX, g.createBtnY));
             this._setCreateBtnCompact(false);
             this._createPostcardBtn.setVisible(true);
-          } else if (!!this._canWrite && g.createBtnFitsCircle) {
+          } else if (this._mayPostcard() && g.createBtnFitsCircle) {
             this._createPostcardBtn.setPosition(lively.pt(g.createBtnCircleX, g.createBtnY));
             this._setCreateBtnCompact(true);
             this._createPostcardBtn.setVisible(true);
@@ -781,7 +797,7 @@ module("lively.identity.ConstellationLounge")
 
         this._createPostcardBtn = this._buildCreatePostcardButton();
         $world.addMorph(this._createPostcardBtn);
-        this._createPostcardBtn.setVisible(!!this._canWrite);
+        this._createPostcardBtn.setVisible(this._mayPostcard());
         this._fitCreatePostcardButton();
         this._fitCreatePostcardCircle();
 
@@ -909,9 +925,10 @@ module("lively.identity.ConstellationLounge")
         ].forEach(this._disableDragging, this);
 
         // Read on this device there is nothing yet for these to act on: the shell lists a constellation's posts newest first and nothing else (no search of
-        // them, no ranked orders, no second layout, no writing). They stay built, so a later piece can turn each on, and are only hidden.
+        // them, no ranked orders, no second layout). They stay built, so a later piece can turn each on, and are only hidden. "+ Postcard" is not among
+        // them: it writes through the shell (_mayPostcard), and _layout shows it when it fits.
         if (this._local) {
-          [this._searchBox, this._viewToggleBox, this._sortByBox, this._createPostcardBtn].forEach(function (m) { if (m) m.setVisible(false); });
+          [this._searchBox, this._viewToggleBox, this._sortByBox].forEach(function (m) { if (m) m.setVisible(false); });
         }
 
         this._layout();
@@ -1422,7 +1439,25 @@ module("lively.identity.ConstellationLounge")
       // constellation — same lazy-require + newCard(handle, opts) idiom
       // MenuBarEntry.js's "New postcard" entry already uses, with
       // opts.constellation carrying the target over.
+      // Whether this lounge offers writing a postcard: the host's canWrite on a host's page, and on this device the flag openLocal sets.
+      _mayPostcard: function () {
+        return this._local ? !!this._localCanPost : !!this._canWrite;
+      },
+
+      // On this device the editor is its local mode: it asks the shell to post (the shell asks the person first) and calls onPosted with
+      // { address, id, seq } once the host has taken the card. The shell has dropped its memory of the feed by then, so the feed is read again and the
+      // new post, the newest, comes first.
+      _openLocalPostcard: function () {
+        var self = this;
+        lively.require("lively.identity.PostCardEditor").toRun(function () {
+          lively.identity.PostCardEditor.newLocalCard(self._address, {
+            onPosted: function () { self._fetchFeedLocal(); },
+          });
+        });
+      },
+
       _openCreatePostcard: function () {
+        if (this._local) return this._mayPostcard() ? this._openLocalPostcard() : undefined;
         var currentUser = lively.identity.did.currentUser();
         if (!currentUser) return;
         var opts = { constellation: this._name };
@@ -5005,8 +5040,8 @@ module("lively.identity.ConstellationLounge")
 
         var actionsY = y + 20 + bodyH + 4;
         var actionsX = textX;
-        // Read on this device there is no composer to open, so no Reply button either (only "Replies", which shows what is under a comment).
-        if (lively.identity.did.currentUser() && !self._local) {
+        // On this device a Reply opens the plain-text composer; there is no session of a host to check, only whether this lounge may post.
+        if (self._local ? self._mayPostcard() : lively.identity.did.currentUser()) {
           var replyBtn = self._buildIconLabel("reply", "Reply", COMMENT_META_COLOR, function () {
             self._replyBoxOpenFor = (self._replyBoxOpenFor === reply.objId) ? null : reply.objId;
             self._renderThreadTree();
@@ -5318,8 +5353,9 @@ module("lively.identity.ConstellationLounge")
       // so expanding an unrelated comment elsewhere in the tree doesn't
       // erase what's being composed here.
       _renderComposerIfSignedIn: function (container, key, parentObjId, x, y, w, placeholderText) {
-        // Read on this device nothing can be written from here yet (the shell's cx.post is not drawn): no composer.
-        if (this._local || !lively.identity.did.currentUser() || !parentObjId) return y;
+        // On this device the composer is a plain-text one that posts through the shell (see _renderLocalComposer); there is no host session to read.
+        if (this._local) return (this._mayPostcard() && parentObjId) ? this._renderLocalComposer(container, key, parentObjId, x, y, w, placeholderText) : y;
+        if (!lively.identity.did.currentUser() || !parentObjId) return y;
         var self = this;
         var isRoot = key === "ROOT";
         var PAD = 14, TOOLBAR_H = 30, BOTTOM_PAD = 12, PREVIEW_H = 48;
@@ -5473,6 +5509,117 @@ module("lively.identity.ConstellationLounge")
         }
 
         return y + H;
+      },
+
+      // The composer of a constellation read on this device: the same box, field and pills as above, but plain text only (a paragraph for each line),
+      // no toolbar and no attachment, and it posts through the shell (LocalIdentity.cxPost), which puts its own question to the person first. A refusal
+      // or a "No" comes back as the shell's sentence and is shown in the box, above the buttons, until the next key typed in it. The draft is kept.
+      _renderLocalComposer: function (container, key, parentObjId, x, y, w, placeholderText) {
+        var self = this;
+        var isRoot = key === "ROOT";
+        var PAD = 14, TOOLBAR_H = 30, BOTTOM_PAD = 12, STATUS_H = 30;
+        var status = this._localStatus[key] || "";
+        var baseH = (isRoot ? 112 : 100) + (this._composerState.extra[key] || 0);
+        var H = baseH + (status ? STATUS_H : 0);
+        var fieldH = baseH - PAD - TOOLBAR_H - BOTTOM_PAD - 6;
+        var toolbarY = H - BOTTOM_PAD - TOOLBAR_H;
+
+        var box = new lively.morphic.Box(lively.rect(0, 0, w, H));
+        box.setFill(Color.white);
+        box.applyStyle({ borderWidth: 1, borderColor: Color.rgb(232, 73, 126), borderRadius: 16 });   // COMMENT_ACCENT (#e8497e)
+        container.addMorph(box);
+        box.setPosition(lively.pt(x, y));
+
+        var placeholder = lively.morphic.Text.makeLabel(placeholderText, { fontSize: 12, textColor: Color.rgb(170, 170, 170) });
+        placeholder.eventsAreIgnored = true;
+        box.addMorph(placeholder);
+        placeholder.setPosition(lively.pt(PAD, PAD - 2));
+        placeholder.setExtent(lively.pt(w - PAD * 2, fieldH));
+
+        var field = new lively.morphic.Text(lively.rect(PAD, PAD - 2, w - PAD * 2, fieldH), this._draftText[key] || "");
+        field.applyStyle({ allowInput: true, fixedWidth: true, fixedHeight: true, fontSize: 12, fill: null, borderWidth: 0, clipMode: "auto" });
+        placeholder.setVisible(!field.textString);
+        box.addMorph(field);
+        this._wireComposerField(field, placeholder, key, this._draftText, this._composerState, fieldH,
+          function () { self._renderThreadTree(); });
+
+        var statusLabel = null;
+        if (status) {
+          statusLabel = new lively.morphic.Text(lively.rect(PAD, PAD + fieldH, w - PAD * 2, STATUS_H - 4), status);
+          statusLabel.applyStyle({
+            allowInput: false, selectable: false, fixedWidth: true, fixedHeight: true, fontSize: 9, textColor: Color.rgb(176, 42, 55),
+            fill: null, borderWidth: 0, clipMode: "hidden",
+          });
+          statusLabel.eventsAreIgnored = true;
+          box.addMorph(statusLabel);
+          // Typing in the field is an edit: the sentence was about what was sent before it, so it goes (the box keeps the room it made until the next rebuild).
+          var keyDownWithStatus = field.onKeyDown;
+          field.onKeyDown = function (evt) {
+            if (self._localStatus[key]) { delete self._localStatus[key]; statusLabel.remove(); }
+            return keyDownWithStatus.call(this, evt);
+          };
+        }
+
+        var postLabel = isRoot ? "Comment" : "Reply";
+        var postW = Math.max(56, postLabel.length * 7.5 + 32);
+        var postBtn = new lively.morphic.Button(lively.rect(0, 0, postW, TOOLBAR_H));
+        box.addMorph(postBtn);
+        postBtn.setPosition(lively.pt(w - PAD - postW, toolbarY));
+        this._paintPillButton(postBtn, { label: postLabel, fillCss: COMMENT_ACCENT, textColor: Color.rgb(255, 255, 255), radius: TOOLBAR_H / 2 });
+
+        var sending = false;
+        postBtn.onMouseDown = function () {
+          if (sending) return;
+          sending = true;
+          var rootAtClick = self._threadRootObjId;
+          var text = field.textString || "";
+          self._draftText[key] = text;
+          delete self._localStatus[key];
+          self._paintPillButton(postBtn, { label: "Sending…", fillCss: COMMENT_ACCENT, textColor: Color.rgb(255, 255, 255), radius: TOOLBAR_H / 2 });
+          self._submitLocalReply(parentObjId, text, function (err) {
+            sending = false;
+            // The person may have turned to another card while the shell's question was open: that thread is not the one this box belongs to.
+            if (self._threadRootObjId !== rootAtClick) return;
+            if (err) {
+              self._localStatus[key] = (err && err.message) || "The reply was not posted.";
+              return self._renderThreadTree();
+            }
+            delete self._draftText[key];
+            delete self._composerState.extra[key];
+            if (!isRoot) self._replyBoxOpenFor = null;
+            self._reloadAfterReply(parentObjId);
+          });
+        };
+
+        if (!isRoot) {
+          var cancelW = 64;
+          var cancelBtn = new lively.morphic.Button(lively.rect(0, 0, cancelW, TOOLBAR_H));
+          box.addMorph(cancelBtn);
+          cancelBtn.setPosition(lively.pt(w - PAD - postW - 8 - cancelW, toolbarY));
+          this._paintPillButton(cancelBtn, {
+            label: "Cancel", fillCss: "rgb(244,244,245)", textColor: Color.rgb(80, 80, 80), radius: TOOLBAR_H / 2,
+            borderCss: "1px solid rgb(224,224,224)",
+          });
+          cancelBtn.onMouseDown = function () {
+            delete self._localStatus[key];
+            self._replyBoxOpenFor = null;
+            self._renderThreadTree();
+          };
+        }
+
+        return y + H;
+      },
+
+      // A reply posted from a constellation read on this device: a postcard with no title whose words are a paragraph for each line, naming the post it
+      // answers by the id the feed gave (the event id, which is what the card's replyTo carries). Nothing is checked here: an empty reply, a long one, a
+      // card the shell does not take, a "No" to its question all come back as the shell's own sentence.
+      _submitLocalReply: function (parentObjId, text, thenDo) {
+        var lines = String(text).replace(/\s+$/, "").split(/\r?\n/);
+        var paragraphs = lines.map(function (line) {
+          return line ? { type: "paragraph", content: [{ type: "text", text: line }] } : { type: "paragraph" };
+        });
+        var card = { v: 1, kind: "postcard", title: "", doc: { type: "doc", content: paragraphs }, replyTo: { id: parentObjId } };
+        lively.identity.localIdentity.cxPost(this._address, card, function (err, result) { thenDo(err || null, result); });
       },
 
       // Button.setFill/setBorderColor/applyStyle({fill:...}) silently don't
