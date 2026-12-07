@@ -2,31 +2,30 @@
  * lively.identity.LocalConstellations
  *
  * The "Constellations" window of a local identity (inside keo): the constellations on this device's list (a constellation is a group on a keo-server
- * host, written host/c/name), where this device stands on the keys of each private one, and the one thing that needs the person's passkey, opening the
- * keys that were made for them. Opened from the menu bar's own "Constellations ..." entry.
+ * host, written host/c/name), where this device stands on the keys of each private one, the one thing that needs the person's passkey (opening the
+ * keys that were made for them), and starting or joining a constellation. Opened from the menu bar's own "Constellations ..." entry.
  *
- * What this window does NOT do: talk to a host, hold a key, or decide anything. It asks the shell (lively.identity.localIdentity cxList / cxAdd /
- * cxRemove / cxApprove over the bridge) and draws what the shell answers: addresses, states and sentences, never a key. The shell puts the person a
- * question of its own before adding a constellation and before opening keys, and only then asks for the passkey, so a click here is a request, never
- * the act. Every sentence the shell sends back is shown as it comes.
+ * What this window does NOT do: talk to a host, hold a key, or decide anything. It asks the shell (lively.identity.localIdentity cxList / cxCreate /
+ * cxLookup / cxJoin / cxRemove / cxApprove ... over the bridge) and draws what the shell answers: addresses, states and sentences, never a key. The
+ * shell puts the person a question of its own before making, joining, adding a friend and opening keys, and only then asks for the passkey, so a click
+ * here is a request, never the act. Every sentence the shell sends back is shown as it comes.
  *
- * It lists, adds by address, removes and opens keys, and it writes: Make starts a constellation (anyone may join or only the people one adds; private or
- * not; for a private one, whether new people read what came before), Join makes the person a member of an open one, "Add a friend" on a row adds a friend
- * of the person's to a constellation they own or administer, and "Give the key" (on a row whose log needs a key change) gives out the key. The shell puts
- * its own question first for each, and asks the passkey (at most once per host and session) only after a "yes". A constellation one is not a member of
- * reads "Not made for you".
+ * Screens (a tab bar over a pane, as ConstellationsBrowser.js has):
+ *   My constellations  the list, grouped by what the person has to do (needs approval, key is due, needs attention, open, not ready yet, can't be read
+ *                      here), one card a row; a search over the list; the one button that needs the passkey, "Approve", on the first group's header.
+ *   + Create           three choices (Public; Private; Private, anyone may ask to join), then a name form: the host (one the person holds a name on), the
+ *                      name, and for the private ones whether new people read what came before.
+ *   Join               an address or link, "Look up" (what the host says: people, who may join, private or not), then Join only when it is open. An
+ *                      invitation-only one says to ask an owner or an admin.
+ *   Back sits at the far left of the bar on every screen but the list.
+ * With no name on any host (the shell's own rule, shell.js needHostName) Create and Join are dimmed and a card says to register with a host first.
+ * "Add a friend" on a row adds a friend of the person's to a constellation they own or administer, and "Give the key" (on a row whose log needs a key
+ * change) gives out the key. There is no notice inside the window: that is the menu bar's dot and the toast (MenuBarEntry.js), which lead here.
  *
- * Layout: the rows are grouped by what the person has to do (needs approval, needs attention, open, not ready yet, can't be read here), each group
- * drawn only when it has rows, one line a row. The one button that needs the passkey, "Approve", is on the header of the first group. There is no
- * notice inside the window: that is the menu bar's dot and the toast (MenuBarEntry.js), which lead here.
- *
- * Look: the same frame as the profile and webIDs windows (pink fill showing as a margin around a white pane, a title bar of white text), the profile's
- * card fill and border for the list, its pill buttons and input lines. The primary button is green with white text, the rest are pink; a state has its
- * own colour (never pink): green for keys open, amber for what waits, grey for what is not for the person, red for trouble. Sizes are points as
- * everywhere in this kernel (px * 0.75).
- *
- * Built like WebIDDialog: the whole pane is rebuilt on every change, from data kept on the window. Anything a method needs from outside its own body
- * is reached through this.* or a fully qualified global, never a module variable (BuildSpec methods are rebuilt from source text and lose their closure).
+ * Look: the kernel's purple for this window (the same tokens as ConstellationsBrowser.js, with a little depth: gradients, inset highlights, layered
+ * shadows). A state has its own colour (never the accent): green for keys open, amber for what waits, grey for what is not for the person, red for
+ * trouble. The window is drawn as DOM inside a Box (like ConstellationsBrowser.js), framed by a real classic Window; everything a host or the shell sent is
+ * put in with textContent, never as markup.
  *
  * Open: lively.identity.LocalConstellations.open()
  */
@@ -35,77 +34,289 @@ module("lively.identity.LocalConstellations")
   .requires(
     "lively.identity.DID",
     "lively.identity.LocalIdentity",
-    "lively.identity.PostCardUtils",
-    "lively.persistence.BuildSpec",
     "lively.morphic.Complete",
   )
   .toRun(function () {
 
-    lively.BuildSpec("lively.identity.LocalConstellations", {
-      _Extent:         lively.pt(660, 420),
-      _BorderRadius:   10,
-      // Fill-frame/mat technique (ProfileCard.js): the window's own fill shows through as the coloured margin.
-      _Fill:           Color.rgb(0xCC, 0x00, 0x57),
-      className:       "lively.morphic.Window",
-      contentOffset:   lively.pt(3, 22),
-      draggingEnabled: true,
-      droppingEnabled: false,
-      layout:          { adjustForNewBounds: true },
-      name:            "LocalConstellationsWindow",
+    // Injected once per world and scoped under .lcx-root so nothing leaks onto other DOM (the idiom ConstellationsBrowser.js uses).
+    function _ensureStyle() {
+      var STYLE_ID = "local-constellations-style";
+      if (document.getElementById(STYLE_ID)) return;
+      var s = document.createElement("style");
+      s.id = STYLE_ID;
+      s.textContent = [
+        ".lcx-root {",
+        "  --accent: #673ab7; --accent-soft: #f3effc; --accent-soft-border: #d9cbf0;",
+        "  --border: #d8d8dd; --border-strong: #b0b0ba;",
+        "  --text: #18181b; --text2: #3f3f46; --text3: #71717a; --danger: #e11d48; --ok: #2e7d32;",
+        "  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif; font-weight: 500; font-size: 13px;",
+        "  background: radial-gradient(120% 60% at 50% 0%, #ffffff 0%, #f6f4fa 60%, #f1eff6 100%); color: var(--text);",
+        "}",
+        ".lcx-root button { font-family: inherit; cursor: pointer; }",
+        ".lcx-root button:disabled { cursor: default; }",
+        ".lcx-ms { font-family: 'Material Symbols Rounded'; font-style: normal; font-weight: normal; line-height: 1; letter-spacing: normal; text-transform: none; white-space: nowrap; }",
 
-      submorphs: [{
-        _Extent:       lively.pt(654, 395),
-        _Fill:         Color.rgb(255, 255, 255),
-        _Position:     lively.pt(3, 22),
-        _BorderRadius: 10,
-        className:     "lively.morphic.Box",
-        layout:    { adjustForNewBounds: true, resizeHeight: true, resizeWidth: true },
-        name:      "LocalConstellationsPane",
-        submorphs: [],
-      }],
+        // the bar: Back on the far left, the pills centred
+        ".lcx-bar { position: absolute; top: 0; left: 0; right: 0; height: 46px; z-index: 3; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 4px;",
+        "  background: linear-gradient(180deg, #ffffff 0%, #f7f6fa 100%); border-bottom: 1px solid var(--border); box-shadow: 0 1px 0 #fff inset, 0 3px 8px rgba(40,20,70,.08); }",
+        ".lcx-back { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 2px; border: none; background: transparent;",
+        "  font-size: 12px; font-weight: 600; color: var(--accent); padding: 6px 10px 6px 6px; border-radius: 999px; }",
+        ".lcx-back:hover { background: var(--accent-soft); }",
+        ".lcx-back .lcx-ms { font-size: 16px; }",
+        ".lcx-tab, .lcx-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 7px 12px; border-radius: 999px; white-space: nowrap; }",
+        ".lcx-tab { border: 1px solid transparent; background: transparent; font-weight: 500; color: var(--text2); }",
+        ".lcx-tab:hover { background: #fff; }",
+        ".lcx-tab.active { background: linear-gradient(180deg, #f7f3fe, #ece5fa); color: var(--accent); font-weight: 600; border-color: var(--accent-soft-border); box-shadow: 0 1px 2px rgba(103,58,183,.18), 0 1px 0 #fff inset; }",
+        ".lcx-pill { font-weight: 600; border: 1px solid var(--accent-soft-border); color: var(--accent); background: linear-gradient(180deg, #ffffff, #f1ebfb); box-shadow: 0 1px 2px rgba(103,58,183,.18), 0 1px 0 #fff inset; }",
+        ".lcx-pill:hover { background: linear-gradient(180deg, #ffffff, #e9e0f9); }",
+        ".lcx-pill.active { background: linear-gradient(180deg, #7a4bc9, #673ab7); color: #fff; border-color: #5a2fa3; box-shadow: 0 1px 3px rgba(60,30,120,.4), 0 1px 0 rgba(255,255,255,.3) inset; }",
+        ".lcx-pill.off { opacity: .45; box-shadow: none; }",
+        ".lcx-tab .lcx-ms, .lcx-pill .lcx-ms { font-size: 15px; }",
 
-      onFromBuildSpecCreated: function onFromBuildSpecCreated() {
-        this.targetMorph  = this.get("LocalConstellationsPane");
-        this._isLocalConstellationsWindow = true;
-        this._items       = null;      // what the shell answered: null until read, then the rows
-        this._notice      = null;      // { waiting, text } or null: only the count is used (the menu bar's dot and the toast say the rest)
-        this._collapsed   = {};        // section key -> true while that section is folded away
-        this._busy        = false;     // a question to the person, or the passkey, is being waited for
-        this._note        = null;      // { kind: 'error' | 'info' | 'ok' | 'busy', text }
-        this._draft       = "";        // the address being typed
-        this._make        = { join: "open", sealed: false, history: false };   // what Make will ask for: who may join, private, whether new people read the past
-        var titleBar = this.makeTitleBar("Constellations", this.getExtent().x);
-        this.titleBar = this.addMorph(titleBar);
-        this._ensureAccentChromeCss();
-        this.addStyleClassName("identity-accent-chrome");
+        // search: a rounded pill with margins
+        ".lcx-searchrow { position: absolute; top: 46px; left: 0; right: 0; height: 52px; display: flex; align-items: center; justify-content: center; padding: 0 22px; box-sizing: border-box; }",
+        ".lcx-search { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 340px; box-sizing: border-box; border-radius: 999px; padding: 0 16px; background: #fff; border: 1px solid var(--border);",
+        "  box-shadow: 0 1px 3px rgba(24,24,27,.10) inset, 0 1px 0 #fff; }",
+        ".lcx-search:focus-within { border-color: var(--accent); box-shadow: 0 1px 3px rgba(24,24,27,.08) inset, 0 0 0 3px rgba(103,58,183,.16); }",
+        ".lcx-search .lcx-ms { font-size: 17px; color: var(--text3); }",
+        ".lcx-search input { flex: 1; border: none; background: transparent; outline: none; font-size: 12.5px; padding: 9px 0; color: var(--text); font-family: inherit; min-width: 0; }",
+        ".lcx-search input::placeholder { color: var(--text3); }",
+
+        ".lcx-content { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 18px 18px; box-sizing: border-box; overflow-y: auto; font-size: 13px; }",
+        ".lcx-content::-webkit-scrollbar { width: 9px; }",
+        ".lcx-content::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 5px; border: 2px solid #f6f4fa; }",
+        ".lcx-hdr { font-size: 15px; font-weight: 700; color: var(--text); margin: 2px 0 14px; }",
+
+        // list: sections and cards
+        ".lcx-sec { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; min-height: 28px; }",
+        ".lcx-sec:first-child { margin-top: 0; }",
+        ".lcx-sec .lcx-ms { font-size: 18px; }",
+        ".lcx-sec-title { font-size: 12.5px; font-weight: 700; color: var(--text); }",
+        ".lcx-sec-count { font-size: 11px; color: var(--text3); flex: 1; min-width: 0; }",
+        ".lcx-sec.fold { cursor: pointer; border: none; background: transparent; padding: 0; width: 100%; text-align: left; }",
+        ".lcx-what { font-size: 11px; color: var(--text3); margin: -4px 0 8px 26px; }",
+        ".lcx-card { background: linear-gradient(180deg, #ffffff, #fcfbfe); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; margin-bottom: 10px;",
+        "  box-shadow: 0 1px 0 #fff inset, 0 1px 2px rgba(24,24,27,.06), 0 6px 16px rgba(40,20,70,.07); }",
+        ".lcx-card.grey { background: #faf9fb; }",
+        ".lcx-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }",
+        ".lcx-card-name { font-weight: 600; font-size: 13px; color: var(--text); }",
+        ".lcx-card-addr { font-size: 11px; color: var(--text3); overflow-wrap: anywhere; }",
+        ".lcx-card-state { display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; margin-top: 4px; }",
+        ".lcx-card-state .lcx-ms { font-size: 14px; }",
+        ".lcx-card-text { font-size: 11.5px; color: var(--text2); margin-top: 3px; line-height: 1.4; overflow-wrap: anywhere; }",
+        ".lcx-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }",
+        ".lcx-friends { margin-top: 8px; padding: 8px; border-radius: 10px; background: var(--accent-soft); border: 1px solid var(--accent-soft-border); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }",
+        ".lcx-friends-hdr { font-size: 11px; color: var(--text2); width: 100%; }",
+        ".lcx-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--text3); padding: 40px 16px; text-align: center; font-size: 12.5px; line-height: 1.45; }",
+        ".lcx-empty .lcx-ms { font-size: 32px; color: var(--border-strong); }",
+        ".lcx-empty b { color: var(--text); font-size: 13px; }",
+        ".lcx-banner { display: flex; gap: 12px; align-items: flex-start; border-radius: 14px; padding: 14px; margin-bottom: 14px; background: linear-gradient(180deg, #fbf8ff, #f1ebfb);",
+        "  border: 1px solid var(--accent-soft-border); box-shadow: 0 1px 0 #fff inset, 0 6px 16px rgba(103,58,183,.10); }",
+        ".lcx-banner .lcx-ms { font-size: 22px; color: var(--accent); }",
+        ".lcx-banner-t { font-size: 13px; font-weight: 700; color: var(--text); }",
+        ".lcx-banner-s { font-size: 11.5px; color: var(--text2); margin: 3px 0 10px; line-height: 1.4; }",
+
+        // buttons
+        ".lcx-btn { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; padding: 7px 15px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--accent-soft-border);",
+        "  color: var(--accent); background: linear-gradient(180deg, #ffffff, #f1ebfb); box-shadow: 0 1px 2px rgba(103,58,183,.18), 0 1px 0 #fff inset; }",
+        ".lcx-btn:hover:not(:disabled) { background: linear-gradient(180deg, #ffffff, #e9e0f9); }",
+        ".lcx-btn.solid { background: linear-gradient(180deg, #7a4bc9, #673ab7); border-color: #5a2fa3; color: #fff; box-shadow: 0 2px 5px rgba(60,30,120,.35), 0 1px 0 rgba(255,255,255,.3) inset; }",
+        ".lcx-btn.solid:hover:not(:disabled) { background: linear-gradient(180deg, #8658d1, #5e33a8); }",
+        ".lcx-btn.small { font-size: 11px; padding: 4px 11px; }",
+        ".lcx-btn.plain { color: var(--text2); border-color: var(--border); background: linear-gradient(180deg, #ffffff, #f4f3f6); box-shadow: 0 1px 2px rgba(24,24,27,.08), 0 1px 0 #fff inset; }",
+        ".lcx-btn:disabled { opacity: .5; box-shadow: none; }",
+        ".lcx-btn:focus-visible, .lcx-tab:focus-visible, .lcx-pill:focus-visible, .lcx-back:focus-visible, .lcx-opt:focus-visible, .lcx-drop-trigger:focus-visible, .lcx-chk:focus-visible, .lcx-row:focus-visible {",
+        "  outline: 2px solid var(--accent); outline-offset: 2px; }",
+
+        // create: choices and the name form
+        ".lcx-list { display: flex; flex-direction: column; gap: 10px; }",
+        ".lcx-row { display: flex; align-items: center; gap: 13px; text-align: left; width: 100%; background: linear-gradient(180deg, #ffffff, #fcfbfe); border: 1px solid var(--border); border-radius: 14px; padding: 13px 14px;",
+        "  box-shadow: 0 1px 0 #fff inset, 0 1px 2px rgba(24,24,27,.06), 0 6px 16px rgba(40,20,70,.07); color: var(--text); }",
+        ".lcx-row:hover { border-color: var(--border-strong); box-shadow: 0 1px 0 #fff inset, 0 2px 6px rgba(24,24,27,.08), 0 8px 20px rgba(40,20,70,.10); }",
+        ".lcx-chip { width: 38px; height: 38px; flex: none; border-radius: 11px; display: flex; align-items: center; justify-content: center; background: linear-gradient(180deg, #f7f3fe, #e9e0f9);",
+        "  border: 1px solid var(--accent-soft-border); box-shadow: 0 1px 0 #fff inset, 0 1px 2px rgba(103,58,183,.15); }",
+        ".lcx-chip .lcx-ms { font-size: 22px; color: var(--accent); }",
+        ".lcx-row-t { font-size: 13px; font-weight: 600; color: var(--text); }",
+        ".lcx-row-s { font-size: 11.5px; color: var(--text3); margin-top: 2px; font-weight: 500; }",
+        ".lcx-label { font-size: 11px; font-weight: 600; color: var(--text2); margin-bottom: 6px; }",
+        ".lcx-input { width: 100%; box-sizing: border-box; font-size: 13px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--text); margin-bottom: 14px;",
+        "  box-shadow: 0 1px 3px rgba(24,24,27,.08) inset; outline: none; font-family: inherit; display: block; }",
+        ".lcx-input:focus { border-color: var(--accent); box-shadow: 0 1px 3px rgba(24,24,27,.08) inset, 0 0 0 3px rgba(103,58,183,.16); }",
+        ".lcx-input::placeholder { color: var(--text3); }",
+        ".lcx-drop { position: relative; margin-bottom: 14px; }",
+        ".lcx-drop-trigger { width: 100%; box-sizing: border-box; display: flex; justify-content: space-between; align-items: center; font-size: 13px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;",
+        "  background: #fff; color: var(--text); box-shadow: 0 1px 3px rgba(24,24,27,.08) inset; text-align: left; }",
+        ".lcx-drop-trigger .lcx-ms { font-size: 18px; color: var(--text3); }",
+        ".lcx-drop-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 5; background: #fff; border: 1px solid var(--border-strong); border-radius: 10px; padding: 4px; max-height: 180px; overflow-y: auto;",
+        "  box-shadow: 0 8px 24px rgba(40,20,70,.20); }",
+        ".lcx-opt { display: block; width: 100%; text-align: left; border: none; background: transparent; font-size: 13px; color: var(--text); padding: 8px 10px; border-radius: 7px; }",
+        ".lcx-opt:hover, .lcx-opt.on { background: var(--accent-soft); color: var(--accent); }",
+        ".lcx-chk { display: flex; align-items: flex-start; gap: 9px; border: none; background: transparent; padding: 0; text-align: left; font-size: 12px; color: var(--text2); margin: -4px 0 16px; border-radius: 6px; }",
+        ".lcx-chk i { width: 16px; height: 16px; border: 1.5px solid var(--border-strong); border-radius: 5px; flex: none; margin-top: 1px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.08) inset;",
+        "  display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 13px; color: #fff; font-family: 'Material Symbols Rounded'; }",
+        ".lcx-chk[aria-checked=true] i { background: linear-gradient(180deg, #7a4bc9, #673ab7); border-color: #5a2fa3; }",
+        ".lcx-chk small { display: block; font-size: 11px; color: var(--text3); margin-top: 2px; font-weight: 500; }",
+        ".lcx-submit { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }",
+        ".lcx-status { font-size: 11px; color: var(--text3); }",
+        ".lcx-note { font-size: 11.5px; line-height: 1.4; margin: 10px 0 0; color: var(--text2); overflow-wrap: anywhere; }",
+        ".lcx-note.error { color: var(--danger); font-weight: 600; }",
+        ".lcx-note.ok { color: var(--ok); }",
+        ".lcx-note.top { margin: 0 0 12px; }",
+        ".lcx-found { background: linear-gradient(180deg, #ffffff, #fcfbfe); border: 1px solid var(--border); border-radius: 14px; padding: 14px 15px; margin-bottom: 14px;",
+        "  box-shadow: 0 1px 0 #fff inset, 0 1px 2px rgba(24,24,27,.06), 0 8px 20px rgba(40,20,70,.09); }",
+        ".lcx-found-n { font-size: 14px; font-weight: 700; color: var(--text); margin-bottom: 2px; }",
+        ".lcx-found-a { font-size: 11px; color: var(--text3); margin-bottom: 10px; overflow-wrap: anywhere; }",
+        ".lcx-facts { display: flex; flex-direction: column; gap: 7px; font-size: 12px; color: var(--text2); }",
+        ".lcx-facts div { display: flex; gap: 8px; align-items: center; }",
+        ".lcx-facts .lcx-ms { font-size: 16px; color: var(--accent); flex: none; }",
+        ".lcx-found-note { font-size: 11.5px; color: var(--text3); margin-top: 10px; line-height: 1.4; }",
+      ].join("\n");
+      document.head.appendChild(s);
+    }
+
+    // Title text on the window's purple (the same two bugs ConstellationsBrowser.js fixes for its accent window).
+    function _ensureChromeCss() {
+      var STYLE_ID = "local-constellations-chrome-style";
+      if (document.getElementById(STYLE_ID)) return;
+      var s = document.createElement("style");
+      s.id = STYLE_ID;
+      s.textContent = [
+        ".Window.lcx-chrome { background: linear-gradient(180deg, #7646c4 0%, #673ab7 100%) !important; }",
+        ".Window.lcx-chrome .Text.window-title { color: #fff; }",
+        ".Window.lcx-chrome.highlighted .Text.window-title { color: #fff; font-weight: bold; }",
+        ".Window.lcx-chrome.highlighted { border: none !important; box-shadow: 0px 3px 10px rgba(40,20,70,0.35) !important; }",
+      ].join("\n");
+      document.head.appendChild(s);
+    }
+
+    // A small element: tag, class, text (put in as text, never as markup), then attributes.
+    function el(tag, cls, text, attrs) {
+      var n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null && text !== "") n.textContent = String(text);
+      if (attrs) Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+      return n;
+    }
+    // A Material Symbols glyph (the font reads the name as a ligature).
+    function ico(name, color) {
+      var n = el("span", "lcx-ms", name);
+      n.setAttribute("aria-hidden", "true");
+      if (color) n.style.color = color;
+      return n;
+    }
+    function rgb(a) { return "rgb(" + a[0] + "," + a[1] + "," + a[2] + ")"; }
+
+    // The icon and colour of a state. A state has its own colour and never the accent: amber is what waits, green what is open, grey what is not for
+    // the person or not there, red what needs attention.
+    var STATE_META = {
+      approve:     { icon: "key",              rgb: [170, 110, 10] },
+      give:        { icon: "key",              rgb: [170, 110, 10] },
+      open:        { icon: "lock_open",        rgb: [46, 125, 50] },
+      notin:       { icon: "block",            rgb: [110, 110, 120] },
+      unreachable: { icon: "cloud_off",        rgb: [170, 90, 20] },
+      missing:     { icon: "search_off",       rgb: [110, 110, 120] },
+      plain:       { icon: "public",           rgb: [70, 100, 150] },
+      trouble:     { icon: "error",            rgb: [200, 40, 60] },
+      wait:        { icon: "hourglass_empty",  rgb: [170, 110, 10] },
+      nokeys:      { icon: "hourglass_empty",  rgb: [110, 110, 120] },
+      unchecked:   { icon: "help",             rgb: [110, 110, 120] },
+    };
+
+    // The three ways to start one: what the host is told (who may join, private or not) and the words the picker shows.
+    var KINDS = {
+      "public":  { join: "open",   sealed: false, icon: "public",    title: "Public",                          sub: "Anyone with its address can join. Nothing in it is private.", header: "New public constellation" },
+      "private": { join: "invite", sealed: true,  icon: "lock",      title: "Private",                         sub: "Only people you add can join, and only members can read.", header: "New private constellation" },
+      "ask":     { join: "open",   sealed: true,  icon: "door_open", title: "Private, anyone may ask to join", sub: "Anyone can join, but only people you give the key to can read.", header: "New private constellation, open to join" },
+    };
+
+    var ConstellationsClass = lively.morphic.Box.subclass("lively.identity.LocalConstellations",
+
+    "serialization", {
+      doNotSerialize: ["_bar", "_searchRow", "_content", "_tabEls", "_searchInput", "_drop", "_focusNext"],
+    },
+
+    "initialization", {
+
+      initialize: function ($super, bounds) {
+        $super(bounds);
+        this._isLocalConstellations = true;
+        this._view        = "list";     // list | pick | form | join
+        this._items       = null;       // what the shell answered: null until read, then the rows
+        this._notice      = null;       // { waiting, text } or null: only the count is used (the menu bar's dot and the toast say the rest)
+        this._collapsed   = {};         // section key -> true while that section is folded away
+        this._busy        = false;      // a question to the person, or the passkey, is being waited for
+        this._note        = null;       // { kind: 'error' | 'info' | 'ok' | 'busy', text }
+        this._registered  = null;       // null until read, then whether the person holds a name on some host (the shell's own gate)
+        this._hosts       = [];         // the hosts the person holds a name on
+        this._query       = "";         // the search over the list
+        this._make        = { kind: "public", host: "", name: "", history: false };
+        this._join        = { text: "", found: null, looking: false };
+        this._friends     = null;       // { address, list } while one row's friend picker is open
+        this._dropOpen    = false;
+        this._build();
+        this._contentLoadStarted = true;
+        this._draw();
       },
 
-      // Title text sits on the window's coloured fill (ProfileCard.js has the same).
-      _ensureAccentChromeCss: function () {
-        var STYLE_ID = "identity-accent-chrome-style";
-        if (document.getElementById(STYLE_ID)) return;
-        var styleEl = document.createElement("style");
-        styleEl.id = STYLE_ID;
-        styleEl.textContent = [
-          ".Window.identity-accent-chrome .Text.window-title { color: #fff; }",
-          ".Window.identity-accent-chrome.highlighted .Text.window-title { color: #fff; font-weight: bold; }",
-        ].join("\n");
-        document.head.appendChild(styleEl);
+      // Morph.initialize calls this before the state above exists (skipped); on a world restore the state is there and none of the DOM is, so it is built again.
+      prepareForNewRenderContext: function ($super, renderCtx) {
+        $super(renderCtx);
+        if (!this._view) return;
+        this._build();
+        if (this._contentLoadStarted) return;
+        this._contentLoadStarted = true;
+        this._draw();
       },
 
-      // ── what the shell holds ─────────────────────────────────────────────────
+      _build: function () {
+        var self = this;
+        _ensureStyle();
+        this.setFill(Color.rgb(246, 244, 250));
+        this.setDroppingEnabled(false);
+        var shape = this.renderContext().shapeNode;
+        shape.innerHTML = "";     // safe if this ever runs twice on one instance
+        shape.classList.add("lcx-root");
 
-      // Reads the shell's status (it reads each host's log; no passkey). The dot on the menu bar follows what the shell says here.
-      // `thenDo` (optional) runs after the answer is drawn.
+        var bar = el("div", "lcx-bar", null, { role: "navigation", "aria-label": "Constellations" });
+        shape.appendChild(bar);
+        this._bar = bar;
+
+        var searchRow = el("div", "lcx-searchrow");
+        var search = el("label", "lcx-search");
+        search.appendChild(ico("search"));
+        var inp = el("input", null, null, { type: "text", placeholder: "Search my constellations…", "aria-label": "Search my constellations", "data-lcx": "search" });
+        inp.addEventListener("input", function () { self._query = inp.value; self._drawContent(); });
+        search.appendChild(inp);
+        searchRow.appendChild(search);
+        shape.appendChild(searchRow);
+        this._searchRow = searchRow;
+        this._searchInput = inp;
+
+        var content = el("div", "lcx-content");
+        // A click outside an open host list closes it.
+        content.addEventListener("click", function (e) {
+          if (self._dropOpen && !(self._drop && self._drop.contains(e.target))) { self._dropOpen = false; self._drawContent(); }
+        });
+        shape.appendChild(content);
+        this._content = content;
+      },
+    },
+
+    "what the shell holds", {
+
+      // Reads the shell's status (it reads each host's log; no passkey) and which hosts the person holds a name on (no network). The dot on the menu bar
+      // follows what the shell says here. `thenDo` (optional) runs after the answer is drawn.
       load: function load(thenDo) {
         var self = this;
         if (!lively.identity.localIdentity.isAvailable()) {
           self._items = null;
           self._note = { kind: "error", text: "Constellations need the keo app: there is no shell to ask." };
-          self._render();
+          self._draw();
           if (thenDo) thenDo();
           return;
         }
+        var left = 2;
+        var done = function () { if (--left === 0) { self._drawBar(); self._drawContent(); if (thenDo) thenDo(); } };
         lively.identity.localIdentity.cxList(function (err, view) {
           if (err) {
             self._items = null;
@@ -114,7 +325,24 @@ module("lively.identity.LocalConstellations")
           } else {
             self._take(view);
           }
-          self._render();
+          done();
+        });
+        self._readHosts(done);
+      },
+
+      // Which hosts hold a name for this person (what this device kept, no network): the same check the shell makes before it makes or joins one. A failed read
+      // leaves what was known: the shell's own gate still stands behind whatever this window does.
+      _readHosts: function (thenDo) {
+        var self = this;
+        lively.identity.localIdentity.hostRecords(function (err, list) {
+          if (!err && Array.isArray(list)) {
+            var hosts = [];
+            list.forEach(function (r) { if (r && r.status === "active" && typeof r.host === "string" && hosts.indexOf(r.host) < 0) hosts.push(r.host); });
+            self._hosts = hosts;
+            self._registered = hosts.length > 0;
+            if (self._make.host && hosts.indexOf(self._make.host) < 0) self._make.host = "";
+            if (!self._make.host && hosts.length) self._make.host = hosts[0];
+          }
           if (thenDo) thenDo();
         });
       },
@@ -127,92 +355,9 @@ module("lively.identity.LocalConstellations")
         if (bar && typeof bar.setWaitingKeys === "function") bar.setWaitingKeys(this._notice ? this._notice.waiting : 0);
       },
 
-      // ── small drawing helpers (methods, because a closure would be lost) ─────
-
-      // Material Symbols glyph as a plain Text morph (CLAUDE.md, icon section): `px` is the real glyph size, fontSize is points.
-      _ico: function (name, x, y, px, r, g, b) {
-        var box = px + 8;
-        var m = new lively.morphic.Text(lively.rect(x - 4, y + 2, box, box), name);
-        m.draggingEnabled = false; m.droppingEnabled = false; m.grabbingEnabled = false;
-        m.applyStyle({ allowInput: false, selectable: false, clipMode: "hidden",
-          fontFamily: "'Material Symbols Rounded'", fontSize: px * 0.75, align: "center",
-          whiteSpaceHandling: "pre", padding: lively.Rectangle.inset(0, 0, 0, 0),
-          textColor: Color.rgb(r, g, b), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
-        m.eventsAreIgnored = true;
-        return m;
-      },
-
-      // A line of text with no fill (it sits on white and on the card's tint alike). `pt` is a point size.
-      _txt: function (str, x, y, w, h, pt, r, g, b, bold) {
-        var t = new lively.morphic.Text(lively.rect(x, y, w, h), str || "");
-        t.applyStyle({ allowInput: false, selectable: false, fontSize: pt,
-          textColor: Color.rgb(r, g, b), fontWeight: bold ? "bold" : "normal",
-          fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
-        t.draggingEnabled = false; t.droppingEnabled = false; t.grabbingEnabled = false;
-        t.eventsAreIgnored = true;
-        return t;
-      },
-
-      // Width of a string in the page font, measured on a canvas (the same approach ProfileCard uses for its pills).
-      _textW: function (str, pt, bold) {
-        var ctx = document.createElement("canvas").getContext("2d");
-        ctx.font = (bold ? "bold " : "") + (pt * 4 / 3) + "px 'Atkinson Hyperlegible', Helvetica, Arial, sans-serif";
-        return Math.ceil(ctx.measureText(str).width);
-      },
-
-      // Button label colour: applyStyle({textColor}) updates the model but not the label's DOM (CLAUDE.md), so write it directly.
-      _tint: function (btn, r, g, b) {
-        var c = "rgb(" + r + "," + g + "," + b + ")";
-        var n = btn.label && btn.label.renderContext().shapeNode;
-        if (!n) return;
-        n.style.color = c;
-        var kids = n.querySelectorAll("*");
-        for (var i = 0; i < kids.length; i++) kids[i].style.color = c;
-      },
-
-      // A pill button the way the profile window draws them: 26 high, fully rounded, 12 pt (a smaller one for a row: pass h 22, it is drawn at 10 pt).
-      // kind: "primary" (green), "pink", "plain".
-      _pill: function (owner, label, x, y, w, kind, name, h) {
-        var fill = Color.white, edge = Color.rgb(204, 0, 87), ink = [204, 0, 87];
-        h = h || 26;
-        if (kind === "primary") { fill = Color.rgb(0x2f, 0x9e, 0x5b); edge = fill; ink = [255, 255, 255]; }
-        if (kind === "plain")   { edge = Color.rgb(90, 90, 98); ink = [90, 90, 98]; }
-        if (kind === "on")      { fill = Color.rgb(204, 0, 87); edge = fill; ink = [255, 255, 255]; }       // a chosen option: pink with white text
-        if (kind === "off")     { edge = Color.rgb(200, 200, 205); ink = [150, 150, 156]; }                // an option that cannot be chosen now
-        var b = new lively.morphic.Button(lively.rect(x, y, w, h), label);
-        b.applyStyle({ fill: fill, borderColor: edge, borderRadius: h / 2, fontSize: h < 26 ? 10 : 12, textColor: Color.rgb(ink[0], ink[1], ink[2]), borderWidth: 1 });
-        b.setAppearanceStylingMode(false);
-        b.setBorderStylingMode(false);
-        if (name) b.name = name;
-        b._ink = ink;
-        owner.addMorph(b);
-        this._tint(b, ink[0], ink[1], ink[2]);
-        return b;
-      },
-
-      // The icon and colour of a state. A state has its own colour and never the accent pink: amber is what waits, green what is open, grey what
-      // is not for the person or not there, red what needs attention.
-      _meta: function (state) {
-        var m = {
-          approve:     { icon: "key",              rgb: [170, 110, 10] },
-          give:        { icon: "key",              rgb: [170, 110, 10] },
-          open:        { icon: "lock_open",        rgb: [46, 125, 50] },
-          notin:       { icon: "block",            rgb: [110, 110, 120] },
-          unreachable: { icon: "cloud_off",        rgb: [170, 90, 20] },
-          missing:     { icon: "search_off",       rgb: [110, 110, 120] },
-          plain:       { icon: "public",           rgb: [70, 100, 150] },
-          trouble:     { icon: "error",            rgb: [200, 40, 60] },
-          wait:        { icon: "hourglass_empty",  rgb: [170, 110, 10] },
-          nokeys:      { icon: "hourglass_empty",  rgb: [110, 110, 120] },
-          unchecked:   { icon: "help",             rgb: [110, 110, 120] },
-        };
-        return m[state] || m.unchecked;
-      },
-
-      // ── the pane ─────────────────────────────────────────────────────────────
-
       // The rows grouped by what the person has to do, in this order, each drawn only when it has rows. `states` are the shell's own state words.
       //   approve      keys wait for the person's passkey: the one thing to act on, and the only section with a button
+      //   give         the person is an owner or an admin and the log needs a key change
       //   attention    something is wrong and the person can look at it (a key that would not open, an address the host does not know)
       //   open         the keys made for the person are open on this device
       //   notready     nothing to do here; it can clear on its own (host not reachable, waiting for the host, no key made yet, not read yet)
@@ -242,312 +387,384 @@ module("lively.identity.LocalConstellations")
         }
         return out;
       },
+    },
 
-      _render: function _render() {
-        var self = this;
-        var pane = this.targetMorph;
-        if (!pane) return;
+    "drawing", {
 
-        // What was typed survives the rebuild.
-        var oldAddr = pane.get("cxAddress");
-        if (oldAddr) self._draft = oldAddr.textString;
-        if (self._clearDraft) { self._draft = ""; self._clearDraft = false; }
-        pane.removeAllMorphs();
-        pane._win = self;
-        if (pane.doNotSerialize && pane.doNotSerialize.indexOf("_win") === -1) pane.doNotSerialize.push("_win");
-        if (!self._collapsed) self._collapsed = {};
+      // Everything: the bar, the search and the pane of the current screen.
+      _draw: function () {
+        this._drawBar();
+        this._drawContent();
+      },
 
-        var pw = pane.getExtent().x;
-        var user = lively.identity.did.currentUser();
-        var did = (user && user.did) || "";
-        var items = self._items;
-        // The list grows with what is in it and scrolls past this: as much as the screen leaves after the rest of the window (about 320 px).
-        var screenH = lively.morphic.World.current().visibleBounds().height;
-        var MAX_BOX = Math.max(220, Math.min(480, screenH - 320));
+      // Moves to another screen: a sentence from the last act does not follow, the host list is closed, and the first field of the new screen is focused.
+      _go: function (view) {
+        this._view = view;
+        this._note = null;
+        this._friends = null;
+        this._dropOpen = false;
+        this._focusNext = view === "form" ? "name" : view === "join" ? "address" : null;
+        this._draw();
+      },
 
-        // header: the identity's picture and short DID, as the profile window shows them
-        var av = new lively.morphic.Image(lively.rect(12, 14, 36, 36));
-        if (did) av.setImageURL(lively.identity.postCardUtils.identiconDataUrl(did, 36));
-        av.applyStyle({ borderRadius: 18, borderWidth: 0, clipMode: "hidden" });
-        av.eventsAreIgnored = true;
-        pane.addMorph(av);
-        pane.addMorph(self._txt("Your constellations", 58, 12, pw - 70, 24, 13, 20, 20, 20, true));
-        pane.addMorph(self._txt(did ? lively.identity.localIdentity.shortDid(did) + " · the groups you are in on a host, and their keys" : "", 58, 34, pw - 70, 16, 10, 120, 120, 120, false));
-
-        var y = 66;
-        var listW = pw - 24;
-
-        // Row heights follow the sentence under the address (one line, two, ...), worked out from its measured width in the page font (a little over,
-        // so a line that wraps early at a word is not cut off); the state and the Remove button sit on the address line, so the sentence has the whole row.
-        var ROW_GAP = 6, SEC_GAP = 12;
-        // A row of a constellation the person owns or administers carries a line of buttons under its sentence (Give the key when the log needs it, Add a friend).
-        var canAdd = function (rec) { return (rec.role === "owner" || rec.role === "admin") && rec.state !== "unreachable" && rec.state !== "missing" && rec.state !== "unchecked"; };
-        var actionsH = function (rec) { return (rec.state === "give" || canAdd(rec)) ? 34 : 0; };
-        var rowH = function (rec, rw) {
-          var lines = Math.min(4, Math.max(1, Math.ceil(self._textW(String(rec.text || ""), 10, false) * 1.06 / (rw - 54 - 6))));
-          return 24 + lines * 14 + 8 + actionsH(rec);
-        };
-        var headH = function (sec) { return 28 + (sec.key === "approve" ? 18 : 0); };
-        var sections = items ? self._sections(items) : [];
-        var total = function (rw) {
-          var t = 0;
-          sections.forEach(function (sec) {
-            t += headH(sec) + 4;
-            if (!(sec.collapsible && self._collapsed[sec.key])) sec.rows.forEach(function (r) { t += rowH(r, rw) + ROW_GAP; });
-            t += SEC_GAP;
+      _drawBar: function () {
+        var self = this, bar = this._bar;
+        if (!bar) return;
+        bar.innerHTML = "";
+        var v = this._view, off = this._registered === false;
+        if (v !== "list") {
+          var back = el("button", "lcx-back", null, { type: "button", "data-lcx": "back" });
+          back.appendChild(ico("arrow_back"));
+          back.appendChild(document.createTextNode("Back"));
+          back.addEventListener("click", function () { self._back(); });
+          bar.appendChild(back);
+        }
+        var tab = el("button", "lcx-tab" + (v === "list" ? " active" : ""), null, { type: "button", "data-lcx": "tab-list" });
+        tab.appendChild(ico("hub"));
+        tab.appendChild(document.createTextNode("My constellations"));
+        if (v === "list") tab.setAttribute("aria-current", "page");
+        // The list is read again each time it is asked for: that is also how a name just claimed (the Register button's window) is noticed.
+        tab.addEventListener("click", function () { self._go("list"); self.load(); });
+        bar.appendChild(tab);
+        [["create", "add", "Create", v === "pick" || v === "form", function () { self._go("pick"); }],
+         ["join", "login", "Join", v === "join", function () { self._go("join"); }]].forEach(function (p) {
+          var b = el("button", "lcx-pill" + (p[3] ? " active" : "") + (off ? " off" : ""), null, { type: "button", "data-lcx": "tab-" + p[0] });
+          b.appendChild(ico(p[1]));
+          b.appendChild(document.createTextNode(p[2]));
+          if (off) b.setAttribute("aria-disabled", "true");
+          if (p[3]) b.setAttribute("aria-current", "page");
+          b.addEventListener("click", function () {
+            if (!off) return p[4]();
+            // dimmed: the person may have registered since this was drawn, so the records are read again before saying no
+            self._readHosts(function () {
+              self._drawBar();
+              if (self._registered !== false) p[4](); else { self._drawContent(); }
+            });
           });
-          return Math.max(0, t - SEC_GAP);
-        };
-        var scrolls = total(listW) > MAX_BOX;
-        var rw = listW - (scrolls ? 14 : 0);
-        var inner = total(rw);
-        var rows = items ? items.length : 0;
-        var boxH = items === null ? 60 : rows === 0 ? 110 : Math.min(inner, MAX_BOX);
+          bar.appendChild(b);
+        });
+        this._layoutPane();
+      },
 
-        var box = new lively.morphic.Box(lively.rect(12, y, listW, boxH));
-        box.name = "cxList";
-        if (items === null || rows === 0) box.applyStyle({ fill: Color.rgb(247, 246, 249), borderRadius: 12, borderColor: Color.rgb(232, 230, 236), borderWidth: 1 });
-        else box.applyStyle({ fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
-        box.draggingEnabled = false; box.droppingEnabled = false; box.grabbingEnabled = false;
-        if (items && scrolls) box.applyStyle({ clipMode: "auto" });
-        pane.addMorph(box);
+      // Back: one step up (the name form goes to the three choices, everything else to the list).
+      _back: function () {
+        this._go(this._view === "form" ? "pick" : "list");
+      },
+
+      _drawContent: function () {
+        var c = this._content;
+        if (!c) return;
+        var top = c.scrollTop;
+        c.innerHTML = "";
+        this._drop = null;
+        this._layoutPane();
+        if (this._view === "list") this._drawList(c);
+        else if (this._view === "pick") this._drawPick(c);
+        else if (this._view === "form") this._drawForm(c);
+        else if (this._view === "join") this._drawJoin(c);
+        c.scrollTop = top;
+        var f = this._focusNext;
+        this._focusNext = null;
+        if (f === "name") { var n = c.querySelector("[data-lcx=name]"); if (n) n.focus(); }
+        if (f === "address") { var a = c.querySelector("[data-lcx=address]"); if (a) a.focus(); }
+      },
+
+      // The search row follows what the list holds (a search over nothing is not offered); the pane starts below it.
+      _layoutPane: function () {
+        var has = this._view === "list" && !!(this._items && this._items.length);
+        this._searchRow.style.display = has ? "flex" : "none";
+        this._content.style.top = (has ? 98 : 46) + "px";
+      },
+
+      // What the last act said: after the buttons of a form, or at the top of the list.
+      _noteEl: function (top) {
+        var n = this._note;
+        if (!n) return null;
+        return el("div", "lcx-note " + n.kind + (top ? " top" : ""), n.text, { "data-lcx": "note", role: n.kind === "error" ? "alert" : "status" });
+      },
+
+      // A button. `act` runs on a click; a busy window disables every button that starts something.
+      _btn: function (label, cls, lcx, act, extra) {
+        var b = el("button", "lcx-btn " + (cls || ""), label, { type: "button", "data-lcx": lcx });
+        if (extra) Object.keys(extra).forEach(function (k) { b.setAttribute(k, extra[k]); });
+        b.addEventListener("click", act);
+        if (this._busy) b.disabled = true;
+        return b;
+      },
+
+      // ── My constellations ────────────────────────────────────────────────────
+
+      _drawList: function (c) {
+        var self = this, items = this._items;
+        if (this._registered === false) c.appendChild(this._registerBanner());
+        var note = this._noteEl(true);
+        if (note) c.appendChild(note);
 
         if (items === null) {
-          box.addMorph(self._txt(self._note && self._note.kind === "error" ? self._note.text : "Reading your constellations ...", 16, 20, pw - 56, 20, 11, 120, 120, 120, false));
-        } else if (rows === 0) {
-          box.addMorph(self._ico("groups", (pw - 24) / 2 - 12, 10, 24, 204, 0, 87));
-          var t1 = self._txt("No constellations on your list yet", 0, 42, pw - 26, 20, 12, 30, 30, 30, true);
-          t1.applyStyle({ align: "center" });
-          box.addMorph(t1);
-          var t2 = self._txt("Paste the address of one below, or make your own. It looks like example.com/c/garden. Whoever made one can give you its address.", 20, 64, pw - 66, 32, 10, 120, 120, 120, false);
-          t2.applyStyle({ align: "center" });
-          box.addMorph(t2);
+          if (!(this._note && this._note.kind === "error")) c.appendChild(this._empty("hourglass_empty", "Reading your constellations ...", ""));
+          return;
+        }
+        if (!items.length) {
+          if (this._registered === false) return;
+          c.appendChild(this._empty("groups", "No constellations on your list yet", "Make one with Create, or join one with Join. The address of a constellation looks like example.com/c/garden, and whoever made it can give you it."));
+          return;
+        }
+        var q = String(this._query || "").trim().toLowerCase();
+        var shown = q ? items.filter(function (r) { return String(r.address || "").toLowerCase().indexOf(q) >= 0; }) : items;
+        if (!shown.length) {
+          c.appendChild(this._empty("search_off", "Nothing on your list matches that", ""));
+          return;
+        }
+        this._sections(shown).forEach(function (sec) {
+          var folded = !!(sec.collapsible && self._collapsed[sec.key]);
+          var n = sec.rows.length;
+          var count = sec.key === "approve" ? n + (n === 1 ? " constellation" : " constellations") : String(n);
+          var suffix = "";
+          if (sec.collapsible) {
+            var seen = [];
+            sec.rows.forEach(function (r) { if (seen.indexOf(r.label) < 0) seen.push(r.label); });
+            suffix = "  (" + seen.join(", ") + ")";
+          }
+          var head;
+          if (sec.collapsible) {
+            head = el("button", "lcx-sec fold", null, { type: "button", "data-lcx": "toggle-" + sec.key, "aria-expanded": folded ? "false" : "true" });
+            head.appendChild(ico(folded ? "chevron_right" : "expand_more", "rgb(90,90,98)"));
+            head.addEventListener("click", function () { self._collapsed[sec.key] = !self._collapsed[sec.key]; self._drawContent(); });
+          } else {
+            head = el("div", "lcx-sec");
+            head.appendChild(ico(sec.icon, rgb(sec.rgb)));
+          }
+          head.appendChild(el("span", "lcx-sec-title", sec.title, { "data-lcx": "section-title" }));
+          head.appendChild(el("span", "lcx-sec-count", "· " + count + suffix, { "data-lcx": "section-count" }));
+          if (sec.key === "approve") head.appendChild(self._btn("Approve", "solid", "approve", function () { self._doApprove(); }));
+          c.appendChild(head);
+          if (sec.key === "approve") {
+            // Says what Approve will do: how many keys, in how many constellations, for one prompt (the rows' own counts added up).
+            var keys = 0;
+            sec.rows.forEach(function (r) { keys += r.waiting || 0; });
+            var what = keys > 0 ? "Approve opens " + keys + (keys === 1 ? " key" : " keys") + " made for you, in " + n + (n === 1 ? " constellation" : " constellations") + ". " : "";
+            c.appendChild(el("div", "lcx-what", what + "Your passkey is asked once.", { "data-lcx": "approve-what" }));
+          }
+          if (folded) return;
+          sec.rows.forEach(function (rec) { c.appendChild(self._card(rec, sec.key === "cant")); });
+        });
+      },
+
+      // A row of a constellation the person owns or administers carries "Add a friend" (and "Give the key" when the log needs it).
+      _canAdd: function (rec) {
+        return (rec.role === "owner" || rec.role === "admin") && rec.state !== "unreachable" && rec.state !== "missing" && rec.state !== "unchecked";
+      },
+
+      _card: function (rec, grey) {
+        var self = this;
+        var meta = STATE_META[rec.state] || STATE_META.unchecked;
+        var card = el("div", "lcx-card" + (grey ? " grey" : ""), null, { "data-lcx": "row", "data-address": rec.address });
+        var head = el("div", "lcx-card-head");
+        head.appendChild(el("span", "lcx-card-name", rec.name || rec.address, { "data-lcx": "name" }));
+        head.appendChild(el("span", "lcx-card-addr", rec.address));
+        card.appendChild(head);
+        var st = el("div", "lcx-card-state", null, { "data-lcx": "state" });
+        st.style.color = rgb(meta.rgb);
+        st.appendChild(ico(meta.icon));
+        st.appendChild(document.createTextNode(rec.label || ""));
+        card.appendChild(st);
+        card.appendChild(el("div", "lcx-card-text", rec.text, { "data-lcx": "sentence" }));
+
+        var actions = el("div", "lcx-actions");
+        if (rec.state === "open") actions.appendChild(this._btn("Open", "small", "lounge", function () { self._doOpenLounge(rec.address); }, { "aria-label": "Open " + rec.address }));
+        if (rec.state === "give") actions.appendChild(this._btn("Give the key", "small solid", "give", function () { self._doGive(rec.address); }, { "aria-label": "Give the key of " + rec.address }));
+        if (this._canAdd(rec)) actions.appendChild(this._btn("Add a friend", "small", "invite", function () { self._doInviteMenu(rec.address); }, { "aria-label": "Add a friend to " + rec.address }));
+        actions.appendChild(this._btn("Remove", "small plain", "remove", function () { self._doRemove(rec.address); }, { "aria-label": "Remove " + rec.address + " from the list" }));
+        card.appendChild(actions);
+
+        var f = this._friends;
+        if (f && f.address === rec.address) {
+          var box = el("div", "lcx-friends", null, { "data-lcx": "friends" });
+          box.appendChild(el("div", "lcx-friends-hdr", "Add which friend?"));
+          f.list.forEach(function (fr) {
+            var b = self._btn(fr.name || "A friend", "small", "friend", function () { self._doInvite(rec.address, fr.did, fr.name); });
+            b.setAttribute("data-did-label", fr.name || "");
+            box.appendChild(b);
+          });
+          card.appendChild(box);
+        }
+        return card;
+      },
+
+      _empty: function (icon, title, text) {
+        var d = el("div", "lcx-empty", null, { "data-lcx": "empty" });
+        d.appendChild(ico(icon));
+        d.appendChild(el("b", null, title));
+        if (text) d.appendChild(el("div", null, text));
+        return d;
+      },
+
+      // Shown on the list while the person holds no name on any host: Create and Join are dimmed until they do.
+      _registerBanner: function () {
+        var self = this;
+        var b = el("div", "lcx-banner", null, { "data-lcx": "register" });
+        b.appendChild(ico("dns"));
+        var body = el("div");
+        body.appendChild(el("div", "lcx-banner-t", "Register with a host first"));
+        body.appendChild(el("div", "lcx-banner-s", "A constellation lives on a host, which keeps its updates and your mailbox. You need a name on a host to create or join one."));
+        body.appendChild(this._btn("Register with a host", "solid", "register-open", function () {
+          lively.require("lively.identity.WebIDDialog").toRun(function () { lively.identity.WebIDDialog.open({}); });
+        }));
+        b.appendChild(body);
+        return b;
+      },
+
+      // ── Create ───────────────────────────────────────────────────────────────
+
+      _drawPick: function (c) {
+        var self = this;
+        c.appendChild(el("div", "lcx-hdr", "Create new constellation"));
+        var list = el("div", "lcx-list");
+        ["public", "private", "ask"].forEach(function (k) {
+          var o = KINDS[k];
+          var row = el("button", "lcx-row", null, { type: "button", "data-lcx": "kind-" + k });
+          var chip = el("span", "lcx-chip");
+          chip.appendChild(ico(o.icon));
+          row.appendChild(chip);
+          var t = el("div");
+          t.appendChild(el("div", "lcx-row-t", o.title));
+          t.appendChild(el("div", "lcx-row-s", o.sub));
+          row.appendChild(t);
+          row.addEventListener("click", function () {
+            self._make.kind = k;
+            self._make.history = false;     // a new form starts with the past not shared; the host chosen last time stays
+            self._go("form");
+          });
+          list.appendChild(row);
+        });
+        c.appendChild(list);
+      },
+
+      _drawForm: function (c) {
+        var self = this, mk = this._make, kind = KINDS[mk.kind];
+        c.appendChild(el("div", "lcx-hdr", kind.header, { "data-lcx": "form-header" }));
+
+        c.appendChild(el("div", "lcx-label", "Host", { id: "lcx-host-label" }));
+        c.appendChild(this._hostDrop());
+
+        c.appendChild(el("label", "lcx-label", "Name", { "for": "lcx-name" }));
+        var name = el("input", "lcx-input", null, { type: "text", id: "lcx-name", "data-lcx": "name-input", placeholder: "for example garden-club", autocomplete: "off", spellcheck: "false", maxlength: "64" });
+        name.value = mk.name || "";
+        name.addEventListener("input", function () { mk.name = name.value; self._note = null; self._clearNote(); });
+        name.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); self._doCreate(); } });
+        c.appendChild(name);
+
+        if (kind.sealed) {
+          var chk = el("button", "lcx-chk", null, { type: "button", role: "checkbox", "aria-checked": mk.history ? "true" : "false", "data-lcx": "history" });
+          chk.appendChild(el("i", null, mk.history ? "check" : ""));
+          var lab = el("span", null, "New people can read what came before");
+          lab.appendChild(el("small", null, "Each person added later is given the earlier keys too."));
+          chk.appendChild(lab);
+          chk.addEventListener("click", function () { mk.history = !mk.history; self._drawContent(); });
+          c.appendChild(chk);
+        }
+
+        var row = el("div", "lcx-submit");
+        row.appendChild(this._btn("Create", "solid", "create", function () { self._doCreate(); }));
+        row.appendChild(el("span", "lcx-status", "You will be asked once before anything is sent."));
+        c.appendChild(row);
+        var note = this._noteEl(false);
+        if (note) c.appendChild(note);
+      },
+
+      // The host row: a button that shows the host and opens the list of the hosts the person holds a name on. Not a native select (its popup is drawn
+      // by the browser outside the world, and cannot be clicked in the tests that drive the window); a plain list in the pane.
+      _hostDrop: function () {
+        var self = this, mk = this._make, hosts = this._hosts;
+        var wrap = el("div", "lcx-drop", null, { "data-lcx": "host-drop" });
+        var trig = el("button", "lcx-drop-trigger", null, { type: "button", "data-lcx": "host", "aria-haspopup": "listbox", "aria-expanded": this._dropOpen ? "true" : "false", "aria-labelledby": "lcx-host-label" });
+        trig.appendChild(el("span", null, mk.host || "No host"));
+        trig.appendChild(ico("expand_more"));
+        trig.addEventListener("click", function (e) { e.stopPropagation(); self._dropOpen = !self._dropOpen; self._drawContent(); });
+        wrap.appendChild(trig);
+        if (this._dropOpen) {
+          var list = el("div", "lcx-drop-list", null, { role: "listbox", "data-lcx": "host-list" });
+          hosts.forEach(function (h) {
+            var o = el("button", "lcx-opt" + (h === mk.host ? " on" : ""), h, { type: "button", role: "option", "aria-selected": h === mk.host ? "true" : "false", "data-lcx": "host-option" });
+            o.addEventListener("click", function (e) { e.stopPropagation(); mk.host = h; self._dropOpen = false; self._drawContent(); });
+            list.appendChild(o);
+          });
+          wrap.appendChild(list);
+        }
+        this._drop = wrap;
+        return wrap;
+      },
+
+      // Removes the sentence under the buttons while typing (a refusal of the last try is not about what is typed now).
+      _clearNote: function () {
+        var n = this._content && this._content.querySelector("[data-lcx=note]");
+        if (n && n.parentNode) n.parentNode.removeChild(n);
+      },
+
+      // ── Join ─────────────────────────────────────────────────────────────────
+
+      _drawJoin: function (c) {
+        var self = this, j = this._join;
+        c.appendChild(el("div", "lcx-hdr", "Join a constellation"));
+        c.appendChild(el("label", "lcx-label", "Address or link", { "for": "lcx-address" }));
+        var inp = el("input", "lcx-input", null, { type: "text", id: "lcx-address", "data-lcx": "address", placeholder: "example.com/c/garden", autocomplete: "off", spellcheck: "false" });
+        inp.value = j.text || "";
+        inp.addEventListener("input", function () {
+          j.text = inp.value;
+          // what was looked up belongs to the address that was typed then: a changed address has not been looked up
+          if (j.found || self._note) { j.found = null; self._note = null; self._drawContentKeepFocus(inp); }
+        });
+        inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); self._doLookup(); } });
+        c.appendChild(inp);
+
+        var f = j.found;
+        if (f) {
+          var card = el("div", "lcx-found", null, { "data-lcx": "found" });
+          card.appendChild(el("div", "lcx-found-n", f.name));
+          card.appendChild(el("div", "lcx-found-a", f.address));
+          var facts = el("div", "lcx-facts");
+          var fact = function (icon, text, lcx) { var d = el("div", null, null, { "data-lcx": lcx }); d.appendChild(ico(icon)); d.appendChild(el("span", null, text)); facts.appendChild(d); };
+          fact("group", f.members + (f.members === 1 ? " member" : " members"), "fact-members");
+          fact(f.join === "open" ? "public" : "person_add", f.join === "open" ? "Anyone may join" : "Only people the owner adds can join", "fact-join");
+          if (f.sealed) fact("lock", "Private" + (f.join === "open" ? ": you can read it after an owner or an admin gives you its key" : ""), "fact-private");
+          else fact("visibility", "Not private", "fact-private");
+          card.appendChild(facts);
+          if (f.join !== "open") {
+            // Somebody an owner has ALREADY added has no way in through Join (it is not open), so a plain way to put the address on the list is here: the shell asks
+            // its question first, adds nothing to the host, and the list then says where the person stands (a constellation one is not in reads "Not made for you").
+            card.appendChild(el("div", "lcx-found-note", "Ask an owner or an admin to add you. They can add you from their own window. If one already has, put it on your list so you can see its keys.", { "data-lcx": "invite-only" }));
+            var addRow = el("div", "lcx-actions");
+            addRow.appendChild(this._btn("Add to my list", "small", "addlist", function () { self._doAddToList(f.address); }));
+            card.appendChild(addRow);
+          }
+          c.appendChild(card);
+          if (f.join === "open") {
+            var jr = el("div", "lcx-submit");
+            jr.appendChild(this._btn("Join", "solid", "join", function () { self._doJoin(f.address); }));
+            jr.appendChild(el("span", "lcx-status", "You will be asked once before you join."));
+            c.appendChild(jr);
+          }
         } else {
-          var yy = 0;
-          sections.forEach(function (sec) {
-            var folded = !!(sec.collapsible && self._collapsed[sec.key]);
-            var n = sec.rows.length;
-
-            // the section's header: icon (or a chevron), title, how many, and for the first section the one button that needs the passkey
-            if (sec.collapsible) box.addMorph(self._ico(folded ? "chevron_right" : "expand_more", 8, yy + 1, 18, 90, 90, 98));
-            else box.addMorph(self._ico(sec.icon, 8, yy + 1, 18, sec.rgb[0], sec.rgb[1], sec.rgb[2]));
-            var title = self._txt(sec.title, 36, yy + 3, self._textW(sec.title, 12, true) + 12, 20, 12, 30, 30, 30, true);
-            title.name = "cxSectionTitle";
-            box.addMorph(title);
-            var count = (sec.key === "approve" ? n + (n === 1 ? " constellation" : " constellations") : String(n));
-            var suffix = "";
-            if (sec.collapsible) {
-              var seen = [];
-              sec.rows.forEach(function (r) { if (seen.indexOf(r.label) < 0) seen.push(r.label); });
-              suffix = "  (" + seen.join(", ") + ")";
-            }
-            var cx = 36 + self._textW(sec.title, 12, true) + 12;
-            var cnt = self._txt("· " + count + suffix, cx, yy + 5, Math.max(60, rw - cx - 110), 18, 10, 110, 110, 118, false);
-            cnt.name = "cxSectionCount";
-            box.addMorph(cnt);
-            // The click area is added LAST so it is the top element of the header: a morph that ignores events still takes a real click away from what is
-            // under it (kernel CLAUDE.md, eventsAreIgnored), so the title and the count must not be above it.
-            if (sec.collapsible) {
-              var hit = new lively.morphic.Box(lively.rect(0, yy, rw, 26));
-              hit.name = "cxToggle_" + sec.key;
-              hit.applyStyle({ fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
-              hit.draggingEnabled = false; hit.droppingEnabled = false; hit.grabbingEnabled = false;
-              hit._sectionKey = sec.key;
-              hit.onMouseUp = function (evt) {
-                var win = lively.identity.LocalConstellations.windowOf(this);
-                evt.stop();
-                if (win) win._toggleSection(this._sectionKey);
-                return true;
-              };
-              box.addMorph(hit);
-            }
-            if (sec.key === "approve") {
-              var open = self._pill(box, "Approve", rw - 80, yy - 1, 80, "primary", "cxOpenKeys");
-              open.addScript(function doAction() {
-                var win = lively.identity.LocalConstellations.windowOf(this);
-                if (win) win._doApprove();
-              });
-              lively.bindings.connect(open, "fire", open, "doAction");
-              if (self._busy) open.setActive(false);
-              // Says what Approve will do: how many keys, in how many constellations, for one prompt (the rows' own counts added up).
-              var keys = 0;
-              sec.rows.forEach(function (r) { keys += r.waiting || 0; });
-              var what = keys > 0 ? "Approve opens " + keys + (keys === 1 ? " key" : " keys") + " made for you, in " + n + (n === 1 ? " constellation" : " constellations") + ". " : "";
-              var sayWhat = self._txt(what + "Your passkey is asked once.", 36, yy + 28, rw - 48, 16, 10, 110, 110, 118, false);
-              sayWhat.name = "cxApproveWhat";
-              box.addMorph(sayWhat);
-            }
-            yy += headH(sec) + 4;
-            if (folded) { yy += SEC_GAP; return; }
-
-            sec.rows.forEach(function (rec) {
-              var h = rowH(rec, rw);
-              var row = new lively.morphic.Box(lively.rect(0, yy, rw, h));
-              row.name = "cxRow";
-              // what cannot be read here sits a little greyer than the rest
-              row.applyStyle({ fill: sec.key === "cant" ? Color.rgb(249, 248, 250) : Color.white, borderRadius: 10, borderColor: Color.rgb(232, 230, 236), borderWidth: 1 });
-              row.draggingEnabled = false; row.droppingEnabled = false; row.grabbingEnabled = false;
-              box.addMorph(row);
-              var meta = self._meta(rec.state);
-              row.addMorph(self._ico("groups", 12, 6, 18, 204, 0, 87));
-              // the Remove pill, then the state (icon and its words) to the left of it, both on the address line
-              var rmX = rw - 12 - 62;
-              // A row whose keys are open on this device can be read: an Open pill sits between the state and Remove (the lounge, a world of its own)
-              var openW = rec.state === "open" ? 54 : 0;
-              var labW = self._textW(rec.label, 10, true) + 12;
-              var labX = rmX - openW - 10 - labW;
-              row.addMorph(self._txt(rec.address, 42, 4, Math.max(80, labX - 16 - 42), 20, 12, 30, 30, 30, true));
-              row.addMorph(self._ico(meta.icon, labX - 18, 5, 14, meta.rgb[0], meta.rgb[1], meta.rgb[2]));
-              var lab = self._txt(rec.label, labX, 6, labW, 18, 10, meta.rgb[0], meta.rgb[1], meta.rgb[2], true);
-              lab.name = "cxState";
-              row.addMorph(lab);
-              var sentence = self._txt(rec.text, 42, 24, rw - 54, h - 26 - actionsH(rec), 10, 90, 90, 98, false);
-              sentence.name = "cxSentence";
-              row.addMorph(sentence);
-              if (actionsH(rec)) {
-                var bx = 42, by = h - 30;
-                if (rec.state === "give") {
-                  var gv = self._pill(row, "Give the key", bx, by, 104, "primary", "cxGive", 22);
-                  gv._address = rec.address;
-                  gv.addScript(function doAction() {
-                    var win = lively.identity.LocalConstellations.windowOf(this);
-                    if (win) win._doGive(this._address);
-                  });
-                  lively.bindings.connect(gv, "fire", gv, "doAction");
-                  if (self._busy) gv.setActive(false);
-                  bx += 112;
-                }
-                if (canAdd(rec)) {
-                  var ad = self._pill(row, "Add a friend", bx, by, 100, "pink", "cxInvite", 22);
-                  ad._address = rec.address;
-                  ad.addScript(function doAction() {
-                    var win = lively.identity.LocalConstellations.windowOf(this);
-                    if (win) win._doInviteMenu(this._address, this);
-                  });
-                  lively.bindings.connect(ad, "fire", ad, "doAction");
-                  if (self._busy) ad.setActive(false);
-                }
-              }
-              if (openW) {
-                var op = self._pill(row, "Open", rmX - openW + 2, 4, 48, "pink", "cxLounge", 22);
-                op._address = rec.address;
-                op.addScript(function doAction() {
-                  var win = lively.identity.LocalConstellations.windowOf(this);
-                  if (win) win._doOpenLounge(this._address);
-                });
-                lively.bindings.connect(op, "fire", op, "doAction");
-                if (self._busy) op.setActive(false);
-              }
-              var rm = self._pill(row, "Remove", rmX, 4, 62, "plain", "cxRemove", 22);
-              rm._address = rec.address;
-              rm.addScript(function doAction() {
-                var win = lively.identity.LocalConstellations.windowOf(this);
-                if (win) win._doRemove(this._address);
-              });
-              lively.bindings.connect(rm, "fire", rm, "doAction");
-              if (self._busy) rm.setActive(false);
-              yy += h + ROW_GAP;
-            });
-            yy += SEC_GAP - ROW_GAP;
-          });
+          var row = el("div", "lcx-submit");
+          row.appendChild(this._btn("Look up", "", "lookup", function () { self._doLookup(); }));
+          if (!(this._note && this._note.kind === "error")) row.appendChild(el("span", "lcx-status", j.looking ? "Looking it up ..." : "Looks the address up. Nothing is joined yet.", { "data-lcx": "lookup-status" }));
+          c.appendChild(row);
         }
-
-        // one address and three things to do with it: Add (put it on the list), Join (become a member of an open one), Make (start it, with the options below)
-        var y0 = y + boxH + 20;
-        pane.addMorph(self._txt("Add, join or make a constellation", 12, y0, 400, 20, 12, 30, 30, 30, true));
-        pane.addMorph(self._txt("Its address, like example.com/c/garden (a scheme in front is fine)", 12, y0 + 24, pw - 24, 16, 10, 120, 120, 120, false));
-        var BW = 64, BG = 8;
-        var inp = new lively.morphic.Text(lively.rect(12, y0 + 44, pw - 24 - 3 * (BW + BG), 24), self._draft || "");
-        inp.name = "cxAddress";
-        inp.applyStyle({ allowInput: true, fontSize: 12, fill: Color.rgb(252, 252, 252),
-          borderColor: Color.rgb(200, 200, 200), borderWidth: 1, borderRadius: 6 });
-        inp.beInputLine();
-        pane.addMorph(inp);
-        var bxs = pw - 12 - 3 * BW - 2 * BG;
-        var add = self._pill(pane, "Add", bxs - BG, y0 + 43, BW, "pink", "cxAdd");
-        add.addScript(function doAction() {
-          var win = lively.identity.LocalConstellations.windowOf(this);
-          if (win) win._doAdd();
-        });
-        lively.bindings.connect(add, "fire", add, "doAction");
-        if (self._busy) add.setActive(false);
-        var join = self._pill(pane, "Join", bxs + BW, y0 + 43, BW, "pink", "cxJoin");
-        join.addScript(function doAction() {
-          var win = lively.identity.LocalConstellations.windowOf(this);
-          if (win) win._doJoin();
-        });
-        lively.bindings.connect(join, "fire", join, "doAction");
-        if (self._busy) join.setActive(false);
-        var make = self._pill(pane, "Make", bxs + 2 * BW + BG, y0 + 43, BW, "primary", "cxMake");
-        make.addScript(function doAction() {
-          var win = lively.identity.LocalConstellations.windowOf(this);
-          if (win) win._doCreate();
-        });
-        lively.bindings.connect(make, "fire", make, "doAction");
-        if (self._busy) make.setActive(false);
-
-        // what Make asks for: choices, not actions (a chosen one is pink with white text), on two short lines so they fit the window
-        var mk = self._make, ox = 12, oy = y0 + 76;
-        var choice = function (label, on, name, enabled, what) {
-          var w = self._textW(label, 10, false) + 24;
-          var c = self._pill(pane, label, ox, oy, w, enabled ? (on ? "on" : "pink") : "off", name, 22);
-          c._what = what;
-          c.addScript(function doAction() {
-            var win = lively.identity.LocalConstellations.windowOf(this);
-            if (win) win._toggleMake(this._what);
-          });
-          lively.bindings.connect(c, "fire", c, "doAction");
-          if (!enabled) c.setActive(false);
-          ox += w + 6;
-        };
-        pane.addMorph(self._txt("Who may join one you make:", ox, oy + 3, 230, 18, 10, 90, 90, 98, true));
-        ox += 236;
-        choice("Anyone", mk.join === "open", "cxJoinOpen", true, "open");
-        choice("Only people I add", mk.join === "invite", "cxJoinInvite", true, "invite");
-        ox = 12; oy += 28;
-        pane.addMorph(self._txt("Whether it is private:", ox, oy + 3, 230, 18, 10, 90, 90, 98, true));
-        ox += 236;
-        choice("Private", mk.sealed, "cxPrivate", true, "sealed");
-        choice("New people read what came before", mk.sealed && mk.history, "cxHistory", mk.sealed, "history");
-
-        pane.addMorph(self._txt("Add puts one on your list and does not make you a member of it: one you are not in reads \"Not made for you\". Join makes you a member of an open one, as yourself. Make starts a new one with you as its owner; a private one is sealed with a key only its members hold. You are asked once more before anything is sent.", 12, y0 + 136, pw - 24, 50, 10, 120, 120, 120, false));
-
-        // one line for what just happened (what a refusal says can be long)
-        var note = self._note;
-        var noteY = y0 + 194;
-        var showNote = !!(note && !(items === null && note.kind === "error"));
-        // room is made for the line only while there is one (the window grows when a note comes, as it always did for a long one)
-        var noteH = showNote ? Math.max(34, Math.ceil(String(note.text || "").length / 84) * 19 + 4) : 0;
-        if (showNote) {
-          var rgb = note.kind === "error" ? [204, 0, 87] : note.kind === "ok" ? [46, 125, 50] : [90, 90, 98];
-          var nt = self._txt(note.text, 12, noteY, pw - 24, noteH, 11, rgb[0], rgb[1], rgb[2], note.kind === "error");
-          nt.name = "cxNote";
-          pane.addMorph(nt);
-        }
-
-        // size the window to what is in it, then the Close button on the pane's bottom edge
-        var paneH = Math.max(noteY + noteH + 44, 330);
-        var we = self.getExtent();
-        self.setExtent(lively.pt(we.x, paneH + 25));
-        // A window that grew must not hang off the bottom of the screen with its Close button out of reach: it moves up, but never above the top.
-        var vb = lively.morphic.World.current().visibleBounds(), wp = self.getPosition(), wh = paneH + 25;
-        if (wp.y + wh > vb.bottom() - 8) self.setPosition(lively.pt(wp.x, Math.max(vb.y + 8, vb.bottom() - 8 - wh)));
-        var close = self._pill(pane, "Close", pw - 12 - 74, paneH - 38, 74, "pink", "cxClose");
-        close.addScript(function doAction() {
-          var win = lively.identity.LocalConstellations.windowOf(this);
-          if (win) win.remove();
-        });
-        lively.bindings.connect(close, "fire", close, "doAction");
+        var note = this._noteEl(false);
+        if (note) c.appendChild(note);
       },
 
-      // Folds or opens a section (only "Can't be read here" folds) and draws again; nothing is asked of the shell.
-      _toggleSection: function (key) {
-        if (!this._collapsed) this._collapsed = {};
-        this._collapsed[key] = !this._collapsed[key];
-        this._render();
+      // Draws the pane again and puts the caret back where it was in the field being typed in.
+      _drawContentKeepFocus: function (inp) {
+        var s = inp.selectionStart, e = inp.selectionEnd;
+        this._focusNext = "address";
+        this._drawContent();
+        var n = this._content.querySelector("[data-lcx=address]");
+        if (n && s != null) { try { n.setSelectionRange(s, e); } catch (x) { /* not a text field: nothing to restore */ } }
       },
+    },
 
-      // ── acts ─────────────────────────────────────────────────────────────────
+    "acts", {
 
       // How a refusal reads: the person saying No to the shell's question is not an error, it is just that nothing happened.
       _noteFor: function (err) {
@@ -556,137 +773,108 @@ module("lively.identity.LocalConstellations")
         return { kind: "error", text: msg };
       },
 
-      _after: function (okText) {
-        // read the shell again (what it holds is the truth)
+      // A write came back and the person goes back to the list: what it says, then read the shell again (what it holds is the truth). A `problem` (the
+      // constellation was made but its key was not, or it could not be put on the list) is shown as the sentence it is, not as success.
+      _wrote: function (okText, problem) {
         this._busy = false;
-        this._note = { kind: "ok", text: okText };
+        this._view = "list";
+        this._friends = null;
+        this._note = problem ? { kind: "error", text: okText + " " + problem } : { kind: "ok", text: okText };
+        this._draw();
         this.load();
       },
 
-      _doAdd: function _doAdd() {
-        var self = this, pane = this.targetMorph;
-        if (self._busy) return;
-        var inp = pane.get("cxAddress");
-        self._draft = inp ? inp.textString : "";
-        var address = self._draft.trim();
-        if (!address) {
-          self._note = { kind: "error", text: "Type the address of a constellation, like example.com/c/garden." };
-          self._render();
-          return;
-        }
-        self._busy = true;
-        self._note = { kind: "busy", text: "Waiting for you: keo asks a question first." };
-        self._render();
-        lively.identity.localIdentity.cxAdd(address, function (err, res) {
-          if (err) {
-            self._busy = false;
-            self._note = self._noteFor(err);
-            self._render();
-            return;
-          }
-          self._clearDraft = true;
-          self._after(res && res.added === false ? (res.address || address) + " is on your list already."
-            : (res && res.address ? res.address : address) + " is on your list. Its state is read below.");
-        });
+      // A refusal or a "No": the person stays where they are, with what they typed, and reads the sentence.
+      _stay: function (err) {
+        this._busy = false;
+        this._note = this._noteFor(err);
+        this._draw();
+      },
+
+      _asking: function () {
+        this._busy = true;
+        this._note = { kind: "busy", text: "Waiting for you: keo asks a question first." };
+        this._draw();
       },
 
       // Taking one off the list asks nothing: nothing is sent anywhere, and the keys already on this device stay.
-      _doRemove: function _doRemove(address) {
+      _doRemove: function (address) {
         var self = this;
         if (self._busy || !address) return;
         self._busy = true;
         lively.identity.localIdentity.cxRemove(address, function (err) {
-          if (err) {
-            self._busy = false;
-            self._note = self._noteFor(err);
-            self._render();
-            return;
-          }
-          self._after(address + " is off your list. The keys this device already holds stay on it.");
+          if (err) { self._stay(err); return; }
+          self._busy = false;
+          self._note = { kind: "ok", text: address + " is off your list. The keys this device already holds stay on it." };
+          self.load();
         });
       },
 
-      // Chooses what Make will ask for. "history" is only for a private constellation, and turning private off drops it.
-      _toggleMake: function (what) {
-        var mk = this._make;
-        if (what === "open" || what === "invite") mk.join = what;
-        else if (what === "sealed") { mk.sealed = !mk.sealed; if (!mk.sealed) mk.history = false; }
-        else if (what === "history" && mk.sealed) mk.history = !mk.history;
-        this._render();
-      },
-
-      // "host/c/name" as typed (a scheme in front and a slash after are fine) -> { host, name } or null. The shell checks both again, so this only splits.
-      _splitAddress: function (text) {
-        var m = /^(?:https?:\/\/)?([^\/\s@]+)\/c\/([^\/\s@]+)\/?$/i.exec(String(text || "").trim());
-        return m ? { host: m[1], name: m[2] } : null;
-      },
-
-      // The address typed, or null with a sentence in the note.
-      _typedAddress: function () {
-        var inp = this.targetMorph.get("cxAddress");
-        this._draft = inp ? inp.textString : "";
-        if (!this._draft.trim()) {
-          this._note = { kind: "error", text: "Type the address of a constellation, like example.com/c/garden." };
-          this._render();
-          return null;
-        }
-        return this._draft.trim();
-      },
-
-      // A write came back: what it says, then read the shell again (what it holds is the truth). A `problem` (the constellation was made but its key was not,
-      // or it could not be put on the list) is shown as the sentence it is, not as success.
-      _wrote: function (okText, problem) {
-        this._busy = false;
-        this._note = problem ? { kind: "error", text: okText + " " + problem } : { kind: "ok", text: okText };
-        this.load();
-      },
-
-      _doCreate: function _doCreate() {
-        var self = this;
+      _doCreate: function () {
+        var self = this, mk = this._make, kind = KINDS[mk.kind];
         if (self._busy) return;
-        var typed = self._typedAddress();
-        if (!typed) return;
-        var parts = self._splitAddress(typed), mk = self._make;
-        if (!parts) {
-          self._note = { kind: "error", text: "To make a constellation, type its address like example.com/c/garden: the host that will keep it, then /c/, then its name." };
-          self._render();
-          return;
-        }
-        self._busy = true;
-        self._note = { kind: "busy", text: "Waiting for you: keo asks a question first." };
-        self._render();
-        lively.identity.localIdentity.cxCreate({ name: parts.name, host: parts.host, join: mk.join, sealed: mk.sealed, history: mk.sealed && mk.history }, function (err, res) {
-          if (err) { self._busy = false; self._note = self._noteFor(err); self._render(); return; }
-          self._clearDraft = true;
+        var name = String(mk.name || "").trim();
+        if (!name) { self._note = { kind: "error", text: "Type a name for the constellation." }; self._drawContent(); return; }
+        if (!mk.host) { self._note = { kind: "error", text: "Choose a host: you need a name on a host to make a constellation." }; self._drawContent(); return; }
+        self._asking();
+        lively.identity.localIdentity.cxCreate({ name: name, host: mk.host, join: kind.join, sealed: kind.sealed, history: kind.sealed && !!mk.history }, function (err, res) {
+          if (err) { self._stay(err); return; }
+          mk.name = "";
           self._wrote(res.address + " is made, and you are its owner." + (res.sealed && res.keyed ? " Its first key is made." : ""), res.problem);
         });
       },
 
-      _doJoin: function _doJoin() {
+      // Look up: what the host says about the address typed. Nothing is joined and nothing is kept.
+      _doLookup: function () {
+        var self = this, j = this._join;
+        if (self._busy || j.looking) return;
+        j.found = null;
+        j.looking = true;
+        self._note = null;
+        self._drawContent();
+        lively.identity.localIdentity.cxLookup(j.text, function (err, res) {
+          j.looking = false;
+          if (err) { self._note = self._noteFor(err); self._drawContent(); return; }
+          j.found = res;
+          self._note = null;
+          self._drawContent();
+        });
+      },
+
+      // Puts an address on the list without joining anything (for a constellation an owner already added the person to). The shell asks its question first.
+      _doAddToList: function (address) {
         var self = this;
-        if (self._busy) return;
-        var typed = self._typedAddress();
-        if (!typed) return;
-        self._busy = true;
-        self._note = { kind: "busy", text: "Waiting for you: keo asks a question first." };
-        self._render();
-        lively.identity.localIdentity.cxJoin(typed, function (err, res) {
-          if (err) { self._busy = false; self._note = self._noteFor(err); self._render(); return; }
-          self._clearDraft = true;
+        if (self._busy || !address) return;
+        self._asking();
+        lively.identity.localIdentity.cxAdd(address, function (err, res) {
+          if (err) { self._stay(err); return; }
+          self._join.text = "";
+          self._join.found = null;
+          self._wrote(res && res.added === false ? (res.address || address) + " is on your list already."
+            : (res && res.address ? res.address : address) + " is on your list. Its state is read below.");
+        });
+      },
+
+      _doJoin: function (address) {
+        var self = this;
+        if (self._busy || !address) return;
+        self._asking();
+        lively.identity.localIdentity.cxJoin(address, function (err, res) {
+          if (err) { self._stay(err); return; }
+          self._join.text = "";
+          self._join.found = null;
           if (res.already) { self._wrote("You are already in " + res.address + "; it is on your list.", res.problem); return; }
           self._wrote("You joined " + res.address + "." + (res.sealed ? " It is private: you can read it after an owner or an admin gives you its key." : ""), res.problem);
         });
       },
 
       // Gives out the key the log says is due: the shell asks its question, then the passkey (at most once for the host).
-      _doGive: function _doGive(address) {
+      _doGive: function (address) {
         var self = this;
         if (self._busy || !address) return;
-        self._busy = true;
-        self._note = { kind: "busy", text: "Waiting for you: keo asks a question first." };
-        self._render();
+        self._asking();
         lively.identity.localIdentity.cxKeychange(address, function (err, res) {
-          if (err) { self._busy = false; self._note = self._noteFor(err); self.load(); return; }
+          if (err) { self._busy = false; self._note = self._noteFor(err); self._draw(); self.load(); return; }
           if (res && res.due === false) { self._wrote("No key was due in " + address + "."); return; }
           self._wrote("The key of " + address + " is given to " + res.people + (res.people === 1 ? " person." : " people."));
         });
@@ -694,52 +882,53 @@ module("lively.identity.LocalConstellations")
 
       // "Open" on a row whose keys are open here: the lounge, a world of its own, as a page of the wiki is. The shell checks the address is on the list and, if
       // it moves the world, this window goes with the world it was in; a refusal comes back as a sentence in the note.
-      _doOpenLounge: function _doOpenLounge(address) {
+      _doOpenLounge: function (address) {
         var self = this;
         if (self._busy || !address) return;
         lively.identity.localIdentity.loungeGo(address, function (err) {
-          if (err) { self._note = self._noteFor(err); self._render(); }
+          if (err) { self._note = self._noteFor(err); self._drawContent(); }
         });
       },
 
-      // "Add a friend" on a row: the friends the person has added, as a menu; choosing one asks the shell, which puts its own question.
-      _doInviteMenu: function _doInviteMenu(address, button) {
+      // "Add a friend" on a row: the friends the person has added, listed under the row; choosing one asks the shell, which puts its own question.
+      _doInviteMenu: function (address) {
         var self = this;
         if (self._busy || !address) return;
+        if (self._friends && self._friends.address === address) { self._friends = null; self._drawContent(); return; }
         lively.identity.localIdentity.friendList(function (err, list) {
-          if (err) { self._note = { kind: "error", text: "Could not read your friends: " + (err.message || err) }; self._render(); return; }
-          var friends = (list || []).filter(function (f) { return f && f.did; });
-          if (!friends.length) { self._note = { kind: "info", text: "You have no friends added yet. Add one in the Friends window first; only a friend can be added here." }; self._render(); return; }
-          var items = friends.slice(0, 20).map(function (f) { return [f.name || "A friend", function () { self._doInvite(address, f.did, f.name); }]; });
-          var menu = new lively.morphic.Menu("Add a friend", items);
-          menu.openIn(lively.morphic.World.current(), button.getGlobalTransform().transformPoint(lively.pt(0, button.getExtent().y)), false);
+          if (err) { self._note = { kind: "error", text: "Could not read your friends: " + (err.message || err) }; self._drawContent(); return; }
+          var friends = (list || []).filter(function (f) { return f && f.did; }).slice(0, 20);
+          if (!friends.length) { self._note = { kind: "info", text: "You have no friends added yet. Add one in the Friends window first; only a friend can be added here." }; self._drawContent(); return; }
+          self._note = null;
+          self._friends = { address: address, list: friends };
+          self._drawContent();
         });
       },
 
-      _doInvite: function _doInvite(address, did, name) {
+      _doInvite: function (address, did, name) {
         var self = this;
         if (self._busy) return;
-        self._busy = true;
-        self._note = { kind: "busy", text: "Waiting for you: keo asks a question first." };
-        self._render();
+        self._friends = null;
+        self._asking();
         lively.identity.localIdentity.cxInvite(address, did, function (err, res) {
-          if (err) { self._busy = false; self._note = self._noteFor(err); self._render(); return; }
+          if (err) { self._stay(err); return; }
           self._wrote((res.name || name || "They") + " is in " + res.address + "." + (res.sealed ? " Give the key so they can read it." : ""));
         });
       },
 
       // Opening the keys that wait: the shell asks the question, then the passkey once, and answers with what was opened and the screen as that run
       // found it. A sentence for each thing that did not open is shown as it comes.
-      _doApprove: function _doApprove() {
+      _doApprove: function () {
         var self = this;
         if (self._busy) return;
         self._busy = true;
         self._note = { kind: "busy", text: "Waiting for you: keo asks a question first, then your passkey." };
-        self._render();
+        self._draw();
         lively.identity.localIdentity.cxApprove(function (err, res) {
           self._busy = false;
           if (err) {
             self._note = self._noteFor(err);
+            self._draw();
             self.load();
             return;
           }
@@ -748,33 +937,44 @@ module("lively.identity.LocalConstellations")
           var said = n ? "Opened " + n + (n === 1 ? " key." : " keys.") : "No key was opened.";
           if (s.problems && s.problems.length) self._note = { kind: "error", text: said + " " + s.problems.join(" ") };
           else self._note = { kind: "ok", text: said };
-          if (res && res.view) { self._take(res.view); self._render(); } else self.load();
+          if (res && res.view) { self._take(res.view); self._draw(); } else self.load();
         });
       },
-    });
+    }
 
-    lively.identity.LocalConstellations = {
+    ); // end subclass
+
+    Object.extend(ConstellationsClass, {
       // One window: a second request brings the open one forward and reads again. `opts.approve` is the toast's "Approve": once the window has
       // drawn what the shell says, and only if keys still wait, it does what its own Approve button does (the shell asks its question first, the
       // passkey comes only after that, and only from this click).
       open: function (opts) {
+        var W = 480, H = 560;
         var world = lively.morphic.World.current();
         var win = world.submorphs.filter(function (m) { return m.name === "LocalConstellationsWindow"; })[0];
-        if (!win) {
-          win = lively.BuildSpec("lively.identity.LocalConstellations").createMorph();
-          win.openInWorldCenter();
+        var morph = win && win.targetMorph && win.targetMorph._isLocalConstellations ? win.targetMorph : null;
+        if (!morph) {
+          if (win) win.remove();
+          morph = new lively.identity.LocalConstellations(lively.rect(0, 0, W, H));
+          morph.setName("LocalConstellations");
+          morph.openInWindow({ title: "Constellations", pos: world.visibleBounds().center().subPt(lively.pt(W / 2, H / 2)) });
+          win = morph.getWindow();
+          win.setName("LocalConstellationsWindow");
+          _ensureChromeCss();
+          win.addStyleClassName("lcx-chrome");
         }
-        win._note = null;
+        morph._note = null;
+        morph._go("list");
         win.comeForward();
-        win.load(opts && opts.approve ? function () { if (win._notice && !win._busy) win._doApprove(); } : null);
-        return win;
+        morph.load(opts && opts.approve ? function () { if (morph._notice && !morph._busy) morph._doApprove(); } : null);
+        return morph;
       },
-      // The window a button belongs to (the buttons sit a few levels down, in rows and panes).
+      // The window a morph belongs to (kept from the older window, whose buttons sat a few levels down).
       windowOf: function (morph) {
         var m = morph;
-        while (m) { if (m._isLocalConstellationsWindow) return m; m = m.owner; }
+        while (m) { if (m._isLocalConstellations) return m; m = m.owner; }
         return null;
       },
-    };
+    });
 
   }); // end of module
