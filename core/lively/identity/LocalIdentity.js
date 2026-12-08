@@ -369,12 +369,16 @@ module("lively.identity.LocalIdentity")
       //   cxLookup(address) -> { address, host, name, members, join: "open" | "invite", sealed, history }   what the host says about one constellation by name
       //                        (one plain read, nothing asked of the person, nothing kept; the host's own word, not checked). An error whose message is a sentence
       //                        when the host has none of that name or cannot be reached.
+      //   cxSearch(host, q, after) -> { host, q, entries: [{ address, name, members, join, sealed, history }], next }   a host's listing: the constellations whose
+      //                        owners chose to be found there, by a part of the name (q may be empty: everything listed). One page; `next` is a name to pass as `after`
+      //                        for the page after it, or null. The same kind of read as cxLookup (nothing asked of the person, nothing kept, the host's own word).
       //   cxApprove()     -> { summary: { opened, followed, problems, stopped }, view }   view is cxList's answer as that run found it.
       cxList: function cxList(thenDo) { this._run("cx.list", {}, 90000, thenDo); },
       cxNotice: function cxNotice(thenDo) { this._run("cx.notice", {}, 30000, thenDo); },
       cxAdd: function cxAdd(address, thenDo) { this._run("cx.add", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
       cxRemove: function cxRemove(address, thenDo) { this._run("cx.remove", { address: address }, 30000, thenDo); },
       cxLookup: function cxLookup(address, thenDo) { this._run("cx.lookup", { address: address }, 60000, thenDo); },
+      cxSearch: function cxSearch(host, q, after, thenDo) { this._run("cx.search", { host: host, q: q, after: after || undefined }, 60000, thenDo); },
       cxApprove: function cxApprove(thenDo) { this._run("cx.approve", {}, CEREMONY_TIMEOUT_MS, thenDo); },
       // Writing to a constellation. Each puts a question to the person (drawn by the shell) and then, at most once per host and session, asks the passkey, so
       // all four use the ceremony's timeout. What comes back is an address, flags and a sentence: never a key, an id or a DID.

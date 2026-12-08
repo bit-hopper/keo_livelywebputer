@@ -6,7 +6,7 @@
  * keys that were made for them), and starting or joining a constellation. Opened from the menu bar's own "Constellations ..." entry.
  *
  * What this window does NOT do: talk to a host, hold a key, or decide anything. It asks the shell (lively.identity.localIdentity cxList / cxCreate /
- * cxLookup / cxJoin / cxRemove / cxApprove ... over the bridge) and draws what the shell answers: addresses, states and sentences, never a key. The
+ * cxLookup / cxSearch / cxJoin / cxRemove / cxApprove ... over the bridge) and draws what the shell answers: addresses, states and sentences, never a key. The
  * shell puts the person a question of its own before making, joining, adding a friend and opening keys, and only then asks for the passkey, so a click
  * here is a request, never the act. Every sentence the shell sends back is shown as it comes.
  *
@@ -16,7 +16,9 @@
  *   + Create           three choices (Public; Private; Private, anyone may ask to join), then a name form: the host (one the person holds a name on), the
  *                      name, and for the private ones whether new people read what came before.
  *   Join               an address or link, "Look up" (what the host says: people, who may join, private or not), then Join only when it is open. An
- *                      invitation-only one says to ask an owner or an admin.
+ *                      invitation-only one says to ask an owner or an admin. Below it, "look through a host's list": a search of the constellations whose
+ *                      owners chose to be listed on one of the hosts the person holds a name on (by a part of the name, a page at a time); Choose puts a
+ *                      result's address in the field and looks it up, so joining is the same steps either way.
  *   Back sits at the far left of the bar on every screen but the list.
  * With no name on any host (the shell's own rule, shell.js needHostName) Create and Join are dimmed and a card says to register with a host first.
  * "Add a friend" on a row adds a friend of the person's to a constellation they own or administer, and "Give the key" (on a row whose log needs a key
@@ -170,6 +172,19 @@ module("lively.identity.LocalConstellations")
         ".lcx-facts div { display: flex; gap: 8px; align-items: center; }",
         ".lcx-facts .lcx-ms { font-size: 16px; color: var(--accent); flex: none; }",
         ".lcx-found-note { font-size: 11.5px; color: var(--text3); margin-top: 10px; line-height: 1.4; }",
+
+        // join: looking through a host's list
+        ".lcx-sep { margin: 20px 0 14px; border-top: 1px solid var(--border); }",
+        ".lcx-sub { font-size: 13px; font-weight: 700; color: var(--text); margin-bottom: 3px; }",
+        ".lcx-hint { font-size: 11.5px; color: var(--text3); line-height: 1.4; margin-bottom: 12px; }",
+        ".lcx-findrow { display: flex; gap: 8px; align-items: flex-start; }",
+        ".lcx-findrow .lcx-input { flex: 1; min-width: 0; margin-bottom: 10px; }",
+        ".lcx-findrow .lcx-btn { margin-top: 1px; }",
+        ".lcx-hit { display: flex; align-items: center; gap: 10px; background: linear-gradient(180deg, #ffffff, #fcfbfe); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px;",
+        "  box-shadow: 0 1px 0 #fff inset, 0 1px 2px rgba(24,24,27,.06), 0 4px 12px rgba(40,20,70,.06); }",
+        ".lcx-hit-body { flex: 1; min-width: 0; }",
+        ".lcx-hit-n { font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }",
+        ".lcx-hit-s { font-size: 11px; color: var(--text3); margin-top: 2px; overflow-wrap: anywhere; }",
       ].join("\n");
       document.head.appendChild(s);
     }
@@ -250,7 +265,7 @@ module("lively.identity.LocalConstellations")
         this._hosts       = [];         // the hosts the person holds a name on
         this._query       = "";         // the search over the list
         this._make        = { kind: "public", host: "", name: "", history: false };
-        this._join        = { text: "", found: null, looking: false };
+        this._join        = { text: "", found: null, looking: false, find: { host: "", q: "", results: [], next: null, loading: false, searched: null, error: null, seq: 0 } };
         this._friends     = null;       // { address, list } while one row's friend picker is open
         this._dropOpen    = false;
         this._build();
@@ -467,6 +482,7 @@ module("lively.identity.LocalConstellations")
         this._focusNext = null;
         if (f === "name") { var n = c.querySelector("[data-lcx=name]"); if (n) n.focus(); }
         if (f === "address") { var a = c.querySelector("[data-lcx=address]"); if (a) a.focus(); }
+        if (f === "find") { var q = c.querySelector("[data-lcx=find-q]"); if (q) q.focus(); }
       },
 
       // The search row follows what the list holds (a search over nothing is not offered); the pane starts below it.
@@ -645,7 +661,7 @@ module("lively.identity.LocalConstellations")
         c.appendChild(el("div", "lcx-hdr", kind.header, { "data-lcx": "form-header" }));
 
         c.appendChild(el("div", "lcx-label", "Host", { id: "lcx-host-label" }));
-        c.appendChild(this._hostDrop());
+        c.appendChild(this._hostDrop(this._make, "lcx-host-label", "host"));
 
         c.appendChild(el("label", "lcx-label", "Name", { "for": "lcx-name" }));
         var name = el("input", "lcx-input", null, { type: "text", id: "lcx-name", "data-lcx": "name-input", placeholder: "for example garden-club", autocomplete: "off", spellcheck: "false", maxlength: "64" });
@@ -674,19 +690,22 @@ module("lively.identity.LocalConstellations")
 
       // The host row: a button that shows the host and opens the list of the hosts the person holds a name on. Not a native select (its popup is drawn
       // by the browser outside the world, and cannot be clicked in the tests that drive the window); a plain list in the pane.
-      _hostDrop: function () {
-        var self = this, mk = this._make, hosts = this._hosts;
-        var wrap = el("div", "lcx-drop", null, { "data-lcx": "host-drop" });
-        var trig = el("button", "lcx-drop-trigger", null, { type: "button", "data-lcx": "host", "aria-haspopup": "listbox", "aria-expanded": this._dropOpen ? "true" : "false", "aria-labelledby": "lcx-host-label" });
+      // `mk` holds the chosen host (`mk.host`), `labelId` is the label that names the list, `key` makes the data attributes ("host" for the form's, "find-host" for the Join pane's),
+      // and `chosen` (optional) runs after a host is picked.
+      _hostDrop: function (mk, labelId, key, chosen) {
+        var self = this, hosts = this._hosts;
+        mk = mk || this._make; labelId = labelId || "lcx-host-label"; key = key || "host";
+        var wrap = el("div", "lcx-drop", null, { "data-lcx": key + "-drop" });
+        var trig = el("button", "lcx-drop-trigger", null, { type: "button", "data-lcx": key, "aria-haspopup": "listbox", "aria-expanded": this._dropOpen ? "true" : "false", "aria-labelledby": labelId });
         trig.appendChild(el("span", null, mk.host || "No host"));
         trig.appendChild(ico("expand_more"));
         trig.addEventListener("click", function (e) { e.stopPropagation(); self._dropOpen = !self._dropOpen; self._drawContent(); });
         wrap.appendChild(trig);
         if (this._dropOpen) {
-          var list = el("div", "lcx-drop-list", null, { role: "listbox", "data-lcx": "host-list" });
+          var list = el("div", "lcx-drop-list", null, { role: "listbox", "data-lcx": key + "-list" });
           hosts.forEach(function (h) {
-            var o = el("button", "lcx-opt" + (h === mk.host ? " on" : ""), h, { type: "button", role: "option", "aria-selected": h === mk.host ? "true" : "false", "data-lcx": "host-option" });
-            o.addEventListener("click", function (e) { e.stopPropagation(); mk.host = h; self._dropOpen = false; self._drawContent(); });
+            var o = el("button", "lcx-opt" + (h === mk.host ? " on" : ""), h, { type: "button", role: "option", "aria-selected": h === mk.host ? "true" : "false", "data-lcx": key + "-option" });
+            o.addEventListener("click", function (e) { e.stopPropagation(); mk.host = h; self._dropOpen = false; if (chosen) chosen(); self._drawContent(); });
             list.appendChild(o);
           });
           wrap.appendChild(list);
@@ -752,14 +771,58 @@ module("lively.identity.LocalConstellations")
         }
         var note = this._noteEl(false);
         if (note) c.appendChild(note);
+        this._drawFind(c);
+      },
+
+      // Looking through a host's list: the hosts the person holds a name on, a part of a name, and what that host lists (only what owners chose to list).
+      // The results are the host's word (the shell reads them strictly); Choose puts one's address in the field above and looks it up.
+      _drawFind: function (c) {
+        var self = this, fd = this._join.find, hosts = this._hosts;
+        c.appendChild(el("div", "lcx-sep"));
+        c.appendChild(el("div", "lcx-sub", "Or look through a host's list"));
+        c.appendChild(el("div", "lcx-hint", "Shows the constellations on a host whose owners chose to be listed there. A constellation is not listed unless its owner says so."));
+        if (!hosts.length) { c.appendChild(el("div", "lcx-hint", "You need a name on a host to look through its list.", { "data-lcx": "find-nohost" })); return; }
+        if (!fd.host || hosts.indexOf(fd.host) < 0) fd.host = hosts[0];
+        // a changed host or text is a new search: what was found belongs to the one that was made
+        var fresh = function () { fd.seq++; fd.loading = false; fd.results = []; fd.next = null; fd.searched = null; fd.error = null; };
+        c.appendChild(el("div", "lcx-label", "Host", { id: "lcx-find-host-label" }));
+        c.appendChild(this._hostDrop(fd, "lcx-find-host-label", "find-host", fresh));
+        c.appendChild(el("label", "lcx-label", "Part of a name (leave empty to see everything listed)", { "for": "lcx-find-q" }));
+        var row = el("div", "lcx-findrow");
+        var q = el("input", "lcx-input", null, { type: "text", id: "lcx-find-q", "data-lcx": "find-q", placeholder: "for example garden", autocomplete: "off", spellcheck: "false", maxlength: "64" });
+        q.value = fd.q || "";
+        q.addEventListener("input", function () {
+          fd.q = q.value;
+          if (fd.searched || fd.error || fd.loading) { fresh(); self._drawContentKeepFocus(q, "find-q"); }
+        });
+        q.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); self._doFind(false); } });
+        row.appendChild(q);
+        row.appendChild(this._btn("Search", "", "find", function () { self._doFind(false); }));
+        c.appendChild(row);
+        if (fd.loading) c.appendChild(el("div", "lcx-status", "Searching ...", { "data-lcx": "find-status" }));
+        if (fd.error) c.appendChild(el("div", "lcx-note error", fd.error, { "data-lcx": "find-error", role: "alert" }));
+        if (fd.searched && !fd.results.length && !fd.error) {
+          c.appendChild(el("div", "lcx-hint", "Nothing is listed on " + fd.searched.host + (fd.searched.q ? " with that in its name." : ".") + " An owner has to choose to list a constellation.", { "data-lcx": "find-none" }));
+        }
+        fd.results.forEach(function (r) {
+          var hit = el("div", "lcx-hit", null, { "data-lcx": "hit", "data-address": r.address });
+          var body = el("div", "lcx-hit-body");
+          body.appendChild(el("div", "lcx-hit-n", r.name, { "data-lcx": "hit-name" }));
+          body.appendChild(el("div", "lcx-hit-s", [r.members + (r.members === 1 ? " member" : " members"), r.join === "open" ? "Anyone may join" : "Only people the owner adds", r.sealed ? "Private" : "Not private"].join(" · "), { "data-lcx": "hit-facts" }));
+          hit.appendChild(body);
+          hit.appendChild(self._btn("Choose", "small", "hit-choose", function () { self._doPick(r.address); }, { "aria-label": "Choose " + r.address }));
+          c.appendChild(hit);
+        });
+        if (fd.next) c.appendChild(this._btn("Show more", "small plain", "find-more", function () { self._doFind(true); }));
       },
 
       // Draws the pane again and puts the caret back where it was in the field being typed in.
-      _drawContentKeepFocus: function (inp) {
+      _drawContentKeepFocus: function (inp, which) {
         var s = inp.selectionStart, e = inp.selectionEnd;
-        this._focusNext = "address";
+        which = which || "address";
+        this._focusNext = which === "find-q" ? "find" : "address";
         this._drawContent();
-        var n = this._content.querySelector("[data-lcx=address]");
+        var n = this._content.querySelector("[data-lcx=" + which + "]");
         if (n && s != null) { try { n.setSelectionRange(s, e); } catch (x) { /* not a text field: nothing to restore */ } }
       },
     },
@@ -839,6 +902,41 @@ module("lively.identity.LocalConstellations")
           self._note = null;
           self._drawContent();
         });
+      },
+
+      // Searching a host's list: one page (the first, or the next one after what is shown). Nothing is asked of the person and nothing is kept; an answer that
+      // arrives after the host or the text was changed belongs to a search that is gone and is dropped.
+      _doFind: function (more) {
+        var self = this, fd = this._join.find;
+        if (self._busy || fd.loading) return;
+        if (more && !(fd.next && fd.searched)) return;
+        if (!fd.host) { fd.error = "Choose a host."; self._drawContent(); return; }
+        var host = more ? fd.searched.host : fd.host, text = more ? fd.searched.q : String(fd.q || "").trim(), after = more ? fd.next : undefined;
+        if (!more) { fd.results = []; fd.next = null; fd.searched = null; }
+        var mine = ++fd.seq;
+        fd.loading = true;
+        fd.error = null;
+        self._drawContent();
+        lively.identity.localIdentity.cxSearch(host, text, after, function (err, res) {
+          if (fd.seq !== mine) return;
+          fd.loading = false;
+          if (err) { fd.error = String((err && err.message) || err || "That did not work."); self._drawContent(); return; }
+          fd.results = more ? fd.results.concat(res.entries || []) : (res.entries || []);
+          fd.next = res.next || null;
+          fd.searched = { host: res.host, q: res.q };
+          self._drawContent();
+        });
+      },
+
+      // Choose: the address goes into the field and is looked up, as if it had been typed, so Join and "Add to my list" are the same steps from here.
+      _doPick: function (address) {
+        var self = this, j = this._join;
+        if (self._busy || j.looking || !address) return;
+        j.text = address;
+        j.found = null;
+        self._note = null;
+        self._doLookup();
+        if (self._content) self._content.scrollTop = 0;
       },
 
       // Puts an address on the list without joining anything (for a constellation an owner already added the person to). The shell asks its question first.
