@@ -21,8 +21,12 @@
  *                      result's address in the field and looks it up, so joining is the same steps either way.
  *   Host               (the bar's right edge, always there: nobody needs a name on a host to run it) running a host: the person types a host (the ones this device
  *                      knows of are offered), "Look" asks the host whether they run it. A host with no owner offers the one-time code and "Become the owner"; one the
- *                      person runs shows how it takes in new names (open, needs approval, closed) and the requests for a webID with "Say yes" and "Turn down". It
- *                      asks the shell (hostAdmin ...), which puts the question first and then the passkey; the window keeps what it was told only while it is open.
+ *                      person runs shows how it takes in new names (open, needs approval, closed), a line of counts, and five sections chosen by pills: Requests for a
+ *                      webID ("Say yes", "Turn down"), WebIDs (the names it has given out), Admins (the owner adds and takes off; another admin only reads), Constellations
+ *                      (the ones it is home for: "Take off the list" and "Allow it"; a private one shows its name and that it is private, nothing more) and Copies (what it
+ *                      keeps of other hosts' constellations, the stopped ones first, to look at only: there is deliberately no Forget here, the host's own console does that
+ *                      and keeps the proof). It asks the shell (hostAdmin ...), which puts the question first and then the passkey; the window keeps what it was told only
+ *                      while it is open.
  *   Back sits at the far left of the bar on every screen but the list.
  * With no name on any host (the shell's own rule, shell.js needHostName) Create and Join are dimmed and a card says to register with a host first.
  * "Add a friend" on a row adds a friend of the person's to a constellation they own or administer, and "Give the key" (on a row whose log needs a key
@@ -191,6 +195,11 @@ module("lively.identity.LocalConstellations")
         ".lcx-found-h .lcx-found-n { margin-bottom: 0; overflow-wrap: anywhere; }",
         ".lcx-badge { display: inline-flex; align-items: center; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-soft-border); }",
         ".lcx-segrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }",
+        ".lcx-sections { margin: 14px 0 2px; gap: 4px; }",
+        ".lcx-sections .lcx-pill { padding: 6px 8px; font-size: 11.5px; min-width: 0; }",
+        ".lcx-addrow { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 12px; }",
+        ".lcx-addrow .lcx-input { flex: 1; min-width: 0; margin-bottom: 0; }",
+        ".lcx-more { margin: 4px 0 8px; }",
 
         // join: looking through a host's list
         ".lcx-sep { margin: 20px 0 14px; border-top: 1px solid var(--border); }",
@@ -288,7 +297,9 @@ module("lively.identity.LocalConstellations")
         this._friends     = null;       // { address, list } while one row's friend picker is open
         this._listing     = null;       // { address, listed } while one row's listing box is open
         this._dropOpen    = false;
-        this._host        = { text: "", known: [], host: null, me: null, requests: null, code: "" };   // the Host screen: what was typed, and what the host said about the one looked at
+        // the Host screen: what was typed, and what the host said about the one looked at (status, names, admins, cx and copies are each read when their section is first
+        // opened; section is the pill that is lit; addText is what was typed in the owner's "add" field)
+        this._host        = { text: "", known: [], host: null, me: null, requests: null, code: "", status: null, names: null, admins: null, cx: null, copies: null, section: "requests", addText: "" };
         this._build();
         this._contentLoadStarted = true;
         this._draw();
@@ -891,6 +902,7 @@ module("lively.identity.LocalConstellations")
       _clearHostResult: function () {
         var h = this._host;
         h.host = null; h.me = null; h.requests = null; h.code = "";
+        h.status = null; h.names = null; h.admins = null; h.cx = null; h.copies = null; h.section = "requests"; h.addText = "";
       },
 
       // The hosts this device knows of (no network), offered under the field; they are only a help, any host may be typed.
@@ -918,8 +930,11 @@ module("lively.identity.LocalConstellations")
 
       _drawHost: function (c) {
         var self = this, h = this._host;
+        // Once the person is shown to run the host, the two explaining hints are not drawn: they are what a first visit needs, and here they push the sections
+        // below the fold of a small window.
+        var running = !!(h.me && h.host && h.me.role);
         c.appendChild(el("div", "lcx-hdr", "Run a host", { "data-lcx": "host-header" }));
-        c.appendChild(el("div", "lcx-hint", "A host is a server running keo-server. If you start one, or help run one, you look after it here. You do not need a name on a host to run it."));
+        if (!running) c.appendChild(el("div", "lcx-hint", "A host is a server running keo-server. If you start one, or help run one, you look after it here. You do not need a name on a host to run it."));
         c.appendChild(el("label", "lcx-label", "Host", { "for": "lcx-host-input" }));
         var row = el("div", "lcx-hostrow");
         var inp = el("input", "lcx-input", null, { type: "text", id: "lcx-host-input", "data-lcx": "host-input", placeholder: "example.com", autocomplete: "off", spellcheck: "false", maxlength: "253" });
@@ -935,9 +950,11 @@ module("lively.identity.LocalConstellations")
         this._knownEl = el("div", "lcx-chips", null, { "data-lcx": "host-known" });
         c.appendChild(this._knownEl);
         this._fillKnown();
-        c.appendChild(el("div", "lcx-hint", "Looking asks the host whether you run it. You are asked once before anything is sent, then for your passkey, to show that host who you are. Nothing is changed by looking."));
+        if (!running) c.appendChild(el("div", "lcx-hint", "Looking asks the host whether you run it. You are asked once before anything is sent, then for your passkey, to show that host who you are. Nothing is changed by looking."));
+        // For a host the person runs, what the last act said is drawn above the section it belongs to (a long list would put it out of sight at the top).
+        var inSection = running;
         var note = this._noteEl(false);
-        if (note) c.appendChild(note);
+        if (note && !inSection) c.appendChild(note);
         if (h.me && h.host) this._drawHostCard(c);
       },
 
@@ -981,8 +998,182 @@ module("lively.identity.LocalConstellations")
         });
         card.appendChild(seg);
         card.appendChild(el("div", "lcx-found-note", this._hostWords(host, me.registration), { "data-lcx": "policy-words", style: "margin-top:0" }));
+        var counts = this._statusWords();
+        if (counts) card.appendChild(el("div", "lcx-found-note", counts, { "data-lcx": "host-status", style: "margin-top:8px" }));
         c.appendChild(card);
-        this._drawHostRequests(c);
+        this._drawHostSections(c);
+      },
+
+      // The counts the host gave (read once the requests are in), as one line; nothing until they are there.
+      _statusWords: function () {
+        var s = this._host.status;
+        if (!s) return "";
+        var n = function (k, one, many) { return k + " " + (k === 1 ? one : many); };
+        var parts = [n(s.names.active, "name in use", "names in use"), s.admins === 1 ? "1 person runs it" : s.admins + " people run it", n(s.waiting, "request waiting", "requests waiting"),
+          n(s.constellations, "constellation", "constellations") + " (" + s.listed + " listed)", n(s.copies, "copy kept", "copies kept") + (s.stopped ? " (" + s.stopped + " stopped)" : "")];
+        return parts.join(" · ");
+      },
+
+      // The pills that choose what is shown under the card, then the note of the last act, then the section itself.
+      _drawHostSections: function (c) {
+        var self = this, h = this._host, s = h.status, sec = h.section || "requests";
+        var defs = [["requests", "Requests", s ? s.waiting : null], ["webids", "WebIDs", s ? s.names.active : null], ["admins", "Admins", s ? s.admins : null],
+          ["cx", "Constellations", s ? s.constellations : null], ["copies", "Copies", s ? s.copies : null]];
+        var seg = el("div", "lcx-segrow lcx-sections", null, { role: "group", "aria-label": "What to look at on " + h.host });
+        defs.forEach(function (d) {
+          var on = sec === d[0];
+          var b = el("button", "lcx-pill" + (on ? " active" : ""), d[1] + (d[2] !== null ? " · " + d[2] : ""), { type: "button", "data-lcx": "section-" + d[0], "aria-pressed": on ? "true" : "false" });
+          if (self._busy) b.disabled = true;
+          b.addEventListener("click", function () { self._doHostSection(d[0]); });
+          seg.appendChild(b);
+        });
+        c.appendChild(seg);
+        var note = this._noteEl(false);
+        if (note) c.appendChild(note);
+        if (sec === "webids") this._drawHostNames(c);
+        else if (sec === "admins") this._drawHostAdmins(c);
+        else if (sec === "cx") this._drawHostCx(c);
+        else if (sec === "copies") this._drawHostCopies(c);
+        else this._drawHostRequests(c);
+      },
+
+      // A section's own title line: an icon, the title, a count, and Refresh (which reads the first page again).
+      _hostSecHead: function (c, key, icon, rgbc, title, count) {
+        var self = this;
+        var head = el("div", "lcx-sec");
+        head.appendChild(ico(icon, rgb(rgbc)));
+        head.appendChild(el("span", "lcx-sec-title", title, { "data-lcx": key + "-title" }));
+        head.appendChild(el("span", "lcx-sec-count", count, { "data-lcx": key + "-count" }));
+        head.appendChild(this._btn("Refresh", "small plain", key + "-refresh", function () { self._doHostLoadSection(key === "names" ? "webids" : key, false); }));
+        c.appendChild(head);
+      },
+
+      _hostMore: function (c, key, text, again) {
+        c.appendChild(el("div", "lcx-more")).appendChild(this._btn(text, "small plain", key + "-more", again));
+      },
+
+      // ── WebIDs: the names the host has given out (a name once given is never given to somebody else) ──
+      _drawHostNames: function (c) {
+        var self = this, h = this._host, nm = h.names, host = h.host;
+        this._hostSecHead(c, "names", "alternate_email", [70, 100, 150], "WebIDs on " + host, nm ? "· " + nm.entries.length + (nm.next ? " so far" : "") : "");
+        if (!nm) { c.appendChild(el("div", "lcx-hint", "Reading the names ...", { "data-lcx": "names-reading" })); return; }
+        if (!nm.entries.length) { c.appendChild(el("div", "lcx-hint", "No name has been given out on " + host + " yet.", { "data-lcx": "names-none" })); return; }
+        c.appendChild(el("div", "lcx-hint", "A name that was given back, or moved to another host, is never given to somebody else.", { "data-lcx": "names-hint" }));
+        var short = function (did) { return lively.identity.localIdentity.shortDid(did); };
+        nm.entries.forEach(function (r) {
+          var card = el("div", "lcx-card" + (r.status === "active" ? "" : " grey"), null, { "data-lcx": "name", "data-name": r.name, "data-status": r.status });
+          var top = el("div", "lcx-card-head");
+          top.appendChild(el("span", "lcx-card-name", r.name + "@" + host, { "data-lcx": "name-name" }));
+          top.appendChild(el("span", "lcx-card-addr", short(r.target) + (self._dateWords(r.time) ? " · " + self._dateWords(r.time) : ""), { "data-lcx": "name-who" }));
+          card.appendChild(top);
+          var meta = r.status === "active" ? { icon: "check_circle", rgb: [46, 125, 50], text: "In use" }
+            : r.status === "released" ? { icon: "undo", rgb: [110, 110, 120], text: "Given back" }
+            : { icon: "moved_location", rgb: [110, 110, 120], text: "Moved to another host" };
+          var st = el("div", "lcx-card-state", null, { "data-lcx": "name-state" });
+          st.style.color = rgb(meta.rgb);
+          st.appendChild(ico(meta.icon));
+          st.appendChild(document.createTextNode(meta.text));
+          card.appendChild(st);
+          c.appendChild(card);
+        });
+        if (nm.next) this._hostMore(c, "names", "Show more", function () { self._doHostLoadSection("webids", true); });
+      },
+
+      // ── Admins: the people who run the host. The owner adds and takes off; another admin only reads. ──
+      _drawHostAdmins: function (c) {
+        var self = this, h = this._host, ad = h.admins, host = h.host, owner = !!(h.me && h.me.role === "owner");
+        this._hostSecHead(c, "admins", "admin_panel_settings", [103, 58, 183], "People who run " + host, ad ? "· " + ad.admins.length : "");
+        if (owner) {
+          c.appendChild(el("label", "lcx-label", "Add somebody", { "for": "lcx-admin-add" }));
+          var row = el("div", "lcx-addrow");
+          var inp = el("input", "lcx-input", null, { type: "text", id: "lcx-admin-add", "data-lcx": "admin-input", placeholder: "a name on " + host + ", or an identity (did:...)", autocomplete: "off", spellcheck: "false", maxlength: "200" });
+          inp.value = h.addText || "";
+          inp.addEventListener("input", function () { h.addText = inp.value; });
+          inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); self._doHostAdd(); } });
+          row.appendChild(inp);
+          row.appendChild(this._btn("Add", "solid", "admin-add", function () { self._doHostAdd(); }));
+          c.appendChild(row);
+        } else {
+          c.appendChild(el("div", "lcx-hint", "Only the owner can change who runs this host.", { "data-lcx": "admins-readonly" }));
+        }
+        if (!ad) { c.appendChild(el("div", "lcx-hint", "Reading the list ...", { "data-lcx": "admins-reading" })); return; }
+        var short = function (did) { return lively.identity.localIdentity.shortDid(did); };
+        ad.admins.forEach(function (r) {
+          var card = el("div", "lcx-card", null, { "data-lcx": "admin", "data-role": r.role, "data-who": short(r.target) });
+          var top = el("div", "lcx-card-head");
+          top.appendChild(el("span", "lcx-card-name", short(r.target), { "data-lcx": "admin-who" }));
+          top.appendChild(el("span", "lcx-badge", r.role === "owner" ? "Owner" : "Admin", { "data-lcx": "admin-role" }));
+          if (self._dateWords(r.added)) top.appendChild(el("span", "lcx-card-addr", "since " + self._dateWords(r.added), { "data-lcx": "admin-since" }));
+          card.appendChild(top);
+          if (owner && r.role !== "owner") {
+            var acts = el("div", "lcx-actions");
+            acts.appendChild(self._btn("Take off", "small plain", "admin-remove", function () { self._doHostRemove(r); }, { "aria-label": "Stop " + short(r.target) + " helping run " + host }));
+            card.appendChild(acts);
+          }
+          c.appendChild(card);
+        });
+      },
+
+      // ── Constellations: the ones this host is home for. A private one shows its name and that it is private, and nothing more. ──
+      _drawHostCx: function (c) {
+        var self = this, h = this._host, cx = h.cx, host = h.host;
+        this._hostSecHead(c, "cx", "hub", [103, 58, 183], "Constellations on " + host, cx ? "· " + cx.total + " in all" : "");
+        if (!cx) { c.appendChild(el("div", "lcx-hint", "Reading the constellations ...", { "data-lcx": "cx-reading" })); return; }
+        if (!cx.entries.length) { c.appendChild(el("div", "lcx-hint", "No constellation was made on " + host + " yet.", { "data-lcx": "cx-none" })); return; }
+        c.appendChild(el("div", "lcx-hint", "You can take a constellation off this host's list, so nobody finds it by searching. Its people and its posts are not touched, and its owner cannot list it again until you allow it.", { "data-lcx": "cx-hint" }));
+        cx.entries.forEach(function (r) {
+          var card = el("div", "lcx-card" + (r.listed ? "" : " grey"), null, { "data-lcx": "cx", "data-name": r.name, "data-listed": r.listed ? "yes" : "no", "data-delisted": r.delisted ? "yes" : "no" });
+          var top = el("div", "lcx-card-head");
+          top.appendChild(el("span", "lcx-card-name", r.name, { "data-lcx": "cx-name" }));
+          if (r.sealed) top.appendChild(el("span", "lcx-badge", "Private", { "data-lcx": "cx-private" }));
+          else top.appendChild(el("span", "lcx-card-addr", r.members + (r.members === 1 ? " person" : " people") + " · " + (r.join === "open" ? "anyone can join" : "invitation only"), { "data-lcx": "cx-facts" }));
+          card.appendChild(top);
+          var meta = r.delisted ? { icon: "block", rgb: [170, 110, 10], text: "Taken off the list: its owner cannot list it again until you allow it" }
+            : r.listed ? { icon: "visibility", rgb: [46, 125, 50], text: "On the list" }
+            : { icon: "visibility_off", rgb: [110, 110, 120], text: "Not on the list" };
+          var st = el("div", "lcx-card-state", null, { "data-lcx": "cx-state" });
+          st.style.color = rgb(meta.rgb);
+          st.appendChild(ico(meta.icon));
+          st.appendChild(document.createTextNode(meta.text));
+          card.appendChild(st);
+          if (r.listed || r.delisted) {
+            var acts = el("div", "lcx-actions");
+            if (r.delisted) acts.appendChild(self._btn("Allow it", "small solid", "cx-relist", function () { self._doHostRelist(r.name); }, { "aria-label": "Let the owner of " + r.name + " list it again" }));
+            else acts.appendChild(self._btn("Take off the list", "small plain", "cx-unlist", function () { self._doHostUnlist(r.name); }, { "aria-label": "Take " + r.name + " off the list" }));
+            card.appendChild(acts);
+          }
+          c.appendChild(card);
+        });
+        if (cx.next) this._hostMore(c, "cx", "Show more", function () { self._doHostLoadSection("cx", true); });
+      },
+
+      // ── Copies: what this host keeps of constellations whose home is another host. To look at only. ──
+      _drawHostCopies: function (c) {
+        var self = this, h = this._host, cp = h.copies, host = h.host;
+        this._hostSecHead(c, "copies", "content_copy", [70, 100, 150], "Copies kept on " + host, cp ? "· " + cp.total + " in all" : "");
+        if (!cp) { c.appendChild(el("div", "lcx-hint", "Reading the copies ...", { "data-lcx": "copies-reading" })); return; }
+        if (!cp.entries.length && !cp.stopped.length) { c.appendChild(el("div", "lcx-hint", host + " keeps no copy of another host's constellation.", { "data-lcx": "copies-none" })); return; }
+        c.appendChild(el("div", "lcx-hint", "These are constellations whose home is another host. This host keeps a copy of each. They can only be looked at here.", { "data-lcx": "copies-hint" }));
+        var one = function (r) {
+          var card = el("div", "lcx-card", null, { "data-lcx": "copy", "data-copy": r.host + "/" + r.name, "data-stopped": r.stopped ? "yes" : "no" });
+          var top = el("div", "lcx-card-head");
+          top.appendChild(el("span", "lcx-card-name", r.name, { "data-lcx": "copy-name" }));
+          top.appendChild(el("span", "lcx-card-addr", "home: " + r.host + " · " + r.members + (r.members === 1 ? " person" : " people") + " · entry " + r.seq, { "data-lcx": "copy-facts" }));
+          card.appendChild(top);
+          if (r.stopped) {
+            var st = el("div", "lcx-card-state", null, { "data-lcx": "copy-state" });
+            st.style.color = rgb([200, 40, 60]);
+            st.appendChild(ico("error"));
+            st.appendChild(document.createTextNode("Stopped: its home host showed two different histories"));
+            card.appendChild(st);
+            card.appendChild(el("div", "lcx-card-text", "This host no longer follows it. It is cleared at the host's own console, which keeps the proof of the two histories.", { "data-lcx": "copy-text" }));
+          }
+          c.appendChild(card);
+        };
+        cp.stopped.forEach(one);
+        if (cp.stoppedCount > cp.stopped.length) c.appendChild(el("div", "lcx-hint", "And " + (cp.stoppedCount - cp.stopped.length) + " more stopped copies that are not listed here.", { "data-lcx": "copies-more-stopped" }));
+        cp.entries.forEach(one);
+        if (cp.next) this._hostMore(c, "copies", "Show more", function () { self._doHostLoadSection("copies", true); });
       },
 
       _drawHostRequests: function (c) {
@@ -1306,6 +1497,140 @@ module("lively.identity.LocalConstellations")
           h.requests = res;
           if (h.me && res && res.registration) h.me.registration = res.registration;
           self._drawContent();
+          self._doHostStatus();
+        });
+      },
+
+      // The host's counts, for the line in the card and the numbers on the pills. A read that asks nothing (the session holds a certificate by now) and does not hold the
+      // window up: it is not "busy", so a button pressed meanwhile still works. If it fails the line and the numbers are simply not there; nothing here depends on them.
+      _doHostStatus: function () {
+        var self = this, h = this._host, host = h.host;
+        if (!host || !h.me || !h.me.role) return;
+        lively.identity.localIdentity.hostAdmin("status", host, {}, function (err, res) {
+          if (err || !res || h.host !== host) return;
+          h.status = res;
+          self._drawContent();
+        });
+      },
+
+      // One read of the host for a section: the window is busy while it runs, the answer goes to `take`, and a refusal is said in the host's words.
+      _hostRead: function (op, fields, take) {
+        var self = this, h = this._host, host = h.host;
+        if (self._busy || !host || !h.me || !h.me.role) return;
+        self._busy = true;
+        self._drawContent();
+        lively.identity.localIdentity.hostAdmin(op, host, fields || {}, function (err, res) {
+          self._busy = false;
+          if (h.host !== host) { self._drawContent(); return; }
+          if (err) { self._note = self._noteFor(err); self._draw(); return; }
+          take(res);
+          self._drawContent();
+        });
+      },
+
+      // A pill: show that section, and read it the first time it is opened.
+      _doHostSection: function (key) {
+        var h = this._host;
+        if (this._busy) return;
+        h.section = key;
+        this._note = null;
+        this._drawContent();
+        var have = key === "requests" ? h.requests : key === "webids" ? h.names : key === "admins" ? h.admins : key === "cx" ? h.cx : h.copies;
+        if (!have) this._doHostLoadSection(key, false);
+      },
+
+      // Reads a section's first page (`more` false: what is held is replaced) or the page after what is held (`more` true: it is added to the end).
+      _doHostLoadSection: function (key, more) {
+        var h = this._host, page = function (held) { var f = { limit: 50 }; if (more && held && held.next) f.after = held.next; return f; };
+        if (key === "requests") { this._doHostRequests(); return; }
+        if (key === "webids") {
+          this._hostRead("names", page(h.names), function (res) { h.names = { entries: (more && h.names ? h.names.entries : []).concat(res.entries), next: res.next }; });
+        } else if (key === "admins") {
+          this._hostRead("admins", {}, function (res) { h.admins = { admins: res.admins }; });
+        } else if (key === "cx") {
+          this._hostRead("constellations", page(h.cx), function (res) { h.cx = { entries: (more && h.cx ? h.cx.entries : []).concat(res.entries), next: res.next, total: res.total }; });
+        } else if (key === "copies") {
+          this._hostRead("copies", page(h.copies), function (res) {
+            // the stopped ones come with the first page only; a later page keeps those already held
+            h.copies = { entries: (more && h.copies ? h.copies.entries : []).concat(res.entries), stopped: more && h.copies ? h.copies.stopped : res.stopped, stoppedCount: res.stoppedCount, total: res.total, next: res.next };
+          });
+        }
+      },
+
+      // What the owner typed to add: an identity (did:...) or a name on this host (a "name@host" for this same host is read as the name). Shaped as the shell expects.
+      _adminWho: function (text) {
+        var t = String(text || "").trim(), host = this._host.host;
+        if (!t) return { error: "Type a name on " + host + ", or an identity." };
+        if (/^did:/i.test(t)) return { fields: { target: t } };
+        t = t.toLowerCase().replace(/^@/, "");
+        var at = t.indexOf("@");
+        if (at >= 0) {
+          if (t.slice(at + 1) !== host) return { error: "That is a name on another host. Type the name as it is on " + host + ", or the identity." };
+          t = t.slice(0, at);
+        }
+        return { fields: { name: t } };
+      },
+
+      _doHostAdd: function () {
+        var self = this, h = this._host, host = h.host;
+        if (self._busy || !host || !h.me || h.me.role !== "owner") return;
+        var w = self._adminWho(h.addText);
+        if (w.error) { self._note = { kind: "error", text: w.error }; self._drawContent(); return; }
+        self._asking();
+        lively.identity.localIdentity.hostAdmin("add", host, w.fields, function (err, res) {
+          if (err) { self._stay(err); return; }
+          self._busy = false;
+          h.addText = "";
+          var who = lively.identity.localIdentity.shortDid(res.target);
+          self._note = { kind: "ok", text: res.role === "owner" ? who + " is the owner of " + host + "." : who + " now helps run " + host + "." };
+          h.admins = null;
+          self._draw();
+          self._doHostLoadSection("admins", false);
+          self._doHostStatus();
+        });
+      },
+
+      _doHostRemove: function (r) {
+        var self = this, h = this._host, host = h.host;
+        if (self._busy || !host || !r || !h.me || h.me.role !== "owner") return;
+        self._asking();
+        lively.identity.localIdentity.hostAdmin("remove", host, { target: r.target }, function (err, res) {
+          if (err) { self._stay(err); return; }
+          self._busy = false;
+          self._note = { kind: "ok", text: lively.identity.localIdentity.shortDid(res.target) + " no longer helps run " + host + "." };
+          h.admins = null;
+          self._draw();
+          self._doHostLoadSection("admins", false);
+          self._doHostStatus();
+        });
+      },
+
+      // Take a constellation off this host's list / let its owner list it again. The row held is changed in place (what the host answered says what it now is).
+      _doHostUnlist: function (name) {
+        var self = this, h = this._host, host = h.host;
+        if (self._busy || !host || !name || !h.me || !h.me.role) return;
+        self._asking();
+        lively.identity.localIdentity.hostAdmin("unlist", host, { name: name }, function (err, res) {
+          if (err) { self._stay(err); return; }
+          self._busy = false;
+          ((h.cx && h.cx.entries) || []).forEach(function (r) { if (r.name === res.name) { r.listed = false; r.delisted = true; } });
+          self._note = { kind: "ok", text: name + " is off the list of " + host + ". Its owner cannot list it again until you allow it." };
+          self._draw();
+          self._doHostStatus();
+        });
+      },
+
+      _doHostRelist: function (name) {
+        var self = this, h = this._host, host = h.host;
+        if (self._busy || !host || !name || !h.me || !h.me.role) return;
+        self._asking();
+        lively.identity.localIdentity.hostAdmin("relist", host, { name: name }, function (err, res) {
+          if (err) { self._stay(err); return; }
+          self._busy = false;
+          ((h.cx && h.cx.entries) || []).forEach(function (r) { if (r.name === res.name) r.delisted = false; });
+          self._note = { kind: "ok", text: "The owner of " + name + " may list it on " + host + " again. It is not on the list until they do." };
+          self._draw();
+          self._doHostStatus();
         });
       },
 

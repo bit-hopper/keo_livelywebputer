@@ -369,7 +369,16 @@ module("lively.identity.LocalIdentity")
       //     policy { policy }        -> { host, registration }    open, approval or closed
       //     requests                 -> { host, registration, total, requests: [{ target, name, status: pending|approved|declined, time }] }   `target` is the asker's identity
       //     decide { target, name, accept } -> { host, target, name, status }
-      //   (names, admins, add, remove are the shell's too; this window does not use them yet.)
+      //     status                   -> { host, registration, names: { active, released, moved }, admins, waiting, constellations, listed, copies, stopped }   counts only
+      //     names { after?, limit? } -> { host, entries: [{ name, target, status: active|released|moved, time }], next }   a page of 1 to 100; `after` is the last name of the page before
+      //     admins                   -> { host, admins: [{ target, role: admin|owner, added }] }
+      //     add { target | name }    -> { host, target, role }   owner only: one of an identity (`target`) or a name held on that host (`name`), not both
+      //     remove { target | name } -> { host, target, role: null }   owner only; the owner cannot be removed
+      //     constellations { after?, limit? } -> { host, entries: [{ name, members, join, sealed, history, listed, delisted }], next, total }   the ones this host is home for
+      //     unlist { name }          -> { host, name, listed: false, delisted: true }   takes it off the host's list and keeps it off until `relist`
+      //     relist { name }          -> { host, name, delisted: false }   lets its owner list it again (does not list it)
+      //     copies { after?, limit? } -> { host, entries, stopped, stoppedCount, total, next }   what the host keeps of other hosts' constellations; `stopped` (first page only) come first
+      //   Every `target` is an identity, never `did`. The Host screen of LocalConstellations.js uses all of these.
       hostKnown: function hostKnown(thenDo) { this._run("host.known", {}, 30000, thenDo); },
       hostRegistration: function hostRegistration(host, thenDo) { this._run("host.registration", { host: host }, 30000, thenDo); },
       hostAdmin: function hostAdmin(op, host, fields, thenDo) {
