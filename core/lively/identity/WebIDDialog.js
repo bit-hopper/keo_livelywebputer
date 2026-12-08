@@ -304,7 +304,13 @@ module("lively.identity.WebIDDialog")
         var note = self._note;
         // (a line holds about 72 characters of it; with the Move sentence in the window the Close button sits below the note, not over it)
         var noteY = y0 + (moveHint ? 150 : 118);
-        var noteH = moveHint ? Math.max(34, Math.ceil(String((note && note.text) || "").length / 72) * 19 + 4) : 34;
+        // (the lines are counted from the measured width, bold for an error, so a long sentence with no webID listed also gets its room)
+        var noteText = String((note && note.text) || "");
+        var noteBold = !!(note && note.kind === "error");
+        var noteW = noteText ? self._textW(noteText, 11, noteBold) : 0;
+        var noteLines = noteText ? Math.max(1, Math.ceil(noteW / (pw - 24 - 16))) : 1;
+        var noteH = Math.max(34, noteLines * 19 + 4);
+        var noteNeedsRoom = !!noteText && (noteLines > 1 || noteW > pw - 24 - 100);
         if (note && !(items === null && note.kind === "error")) {
           var rgb = note.kind === "error" ? [204, 0, 87] : note.kind === "ok" ? [46, 125, 50] : [90, 90, 98];
           var nt = self._txt(note.text, 12, noteY, pw - 24, noteH, 11, rgb[0], rgb[1], rgb[2], note.kind === "error");
@@ -313,7 +319,7 @@ module("lively.identity.WebIDDialog")
         }
 
         // size the window to what is in it, then the Close button on the pane's bottom edge
-        var paneH = Math.max(moveHint ? noteY + noteH + 44 : y0 + 168, 330);
+        var paneH = Math.max(moveHint ? noteY + noteH + 44 : y0 + 168, noteNeedsRoom ? noteY + noteH + 44 : 0, 330);
         var we = self.getExtent();
         self.setExtent(lively.pt(we.x, paneH + 25));
         var close = self._pill(pane, "Close", pw - 12 - 74, paneH - 38, 74, "pink", "webidClose");

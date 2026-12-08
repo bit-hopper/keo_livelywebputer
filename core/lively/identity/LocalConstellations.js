@@ -21,7 +21,7 @@
  *                      result's address in the field and looks it up, so joining is the same steps either way.
  *   Host               (the bar's right edge, always there: nobody needs a name on a host to run it) running a host: the person types a host (the ones this device
  *                      knows of are offered), "Look" asks the host whether they run it. A host with no owner offers the one-time code and "Become the owner"; one the
- *                      person runs shows how it takes in new names (open, needs approval, closed) and the requests for a name with "Say yes" and "Turn down". It
+ *                      person runs shows how it takes in new names (open, needs approval, closed) and the requests for a webID with "Say yes" and "Turn down". It
  *                      asks the shell (hostAdmin ...), which puts the question first and then the passkey; the window keeps what it was told only while it is open.
  *   Back sits at the far left of the bar on every screen but the list.
  * With no name on any host (the shell's own rule, shell.js needHostName) Create and Join are dimmed and a card says to register with a host first.
@@ -991,12 +991,12 @@ module("lively.identity.LocalConstellations")
         var waiting = rows.filter(function (r) { return r.status === "pending"; }).length;
         var head = el("div", "lcx-sec");
         head.appendChild(ico("how_to_reg", "rgb(170,110,10)"));
-        head.appendChild(el("span", "lcx-sec-title", "Requests for a name", { "data-lcx": "requests-title" }));
+        head.appendChild(el("span", "lcx-sec-title", "Requests for a webID", { "data-lcx": "requests-title" }));
         head.appendChild(el("span", "lcx-sec-count", rq ? "· " + waiting + " waiting" + (rq.total > waiting ? " · " + rq.total + " in all" : "") : "", { "data-lcx": "requests-count" }));
         head.appendChild(this._btn("Refresh", "small plain", "requests-refresh", function () { self._doHostRequests(); }));
         c.appendChild(head);
         if (!rq) { c.appendChild(el("div", "lcx-hint", "Reading the requests ...", { "data-lcx": "requests-reading" })); return; }
-        if (!rows.length) { c.appendChild(el("div", "lcx-hint", "Nobody has asked for a name on " + host + " yet.", { "data-lcx": "requests-none" })); return; }
+        if (!rows.length) { c.appendChild(el("div", "lcx-hint", "Nobody has asked for a webID on " + host + " yet.", { "data-lcx": "requests-none" })); return; }
         var short = function (did) { return lively.identity.localIdentity.shortDid(did); };
         rows.forEach(function (r) {
           var card = el("div", "lcx-card" + (r.status === "pending" ? "" : " grey"), null, { "data-lcx": "request", "data-name": r.name, "data-status": r.status });
@@ -1293,7 +1293,7 @@ module("lively.identity.LocalConstellations")
         });
       },
 
-      // The requests for a name (a read: asks nothing of the person while the session holds a certificate for the host).
+      // The requests for a webID (a read: asks nothing of the person while the session holds a certificate for the host).
       _doHostRequests: function () {
         var self = this, h = this._host, host = h.host;
         if (self._busy || !host || !h.me || !h.me.role) return;
@@ -1332,7 +1332,8 @@ module("lively.identity.LocalConstellations")
           if (err) { self._stay(err); return; }
           self._busy = false;
           if (h.me && h.host === host) { h.me.registration = res.registration; if (h.requests) h.requests.registration = res.registration; }
-          self._note = { kind: "ok", text: self._hostWords(host, res.registration) };
+          // (the lit pill and the card's own sentence already say it; a second line repeating it was noise)
+          self._note = null;
           self._draw();
         });
       },
