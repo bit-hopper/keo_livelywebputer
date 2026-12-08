@@ -22,7 +22,8 @@
  *   Back sits at the far left of the bar on every screen but the list.
  * With no name on any host (the shell's own rule, shell.js needHostName) Create and Join are dimmed and a card says to register with a host first.
  * "Add a friend" on a row adds a friend of the person's to a constellation they own or administer, and "Give the key" (on a row whose log needs a key
- * change) gives out the key. There is no notice inside the window: that is the menu bar's dot and the toast (MenuBarEntry.js), which lead here.
+ * change) gives out the key. On a row the person OWNS, "Listing" says whether its host lists it (so people can find it by searching that host) and puts it in
+ * the list or takes it off; nothing is listed unless its owner presses that. There is no notice inside the window: that is the menu bar's dot and the toast (MenuBarEntry.js), which lead here.
  *
  * Look: the kernel's purple for this window (the same tokens as ConstellationsBrowser.js, with a little depth: gradients, inset highlights, layered
  * shadows). A state has its own colour (never the accent): green for keys open, amber for what waits, grey for what is not for the person, red for
@@ -267,6 +268,7 @@ module("lively.identity.LocalConstellations")
         this._make        = { kind: "public", host: "", name: "", history: false };
         this._join        = { text: "", found: null, looking: false, find: { host: "", q: "", results: [], next: null, loading: false, searched: null, error: null, seq: 0 } };
         this._friends     = null;       // { address, list } while one row's friend picker is open
+        this._listing     = null;       // { address, listed } while one row's listing box is open
         this._dropOpen    = false;
         this._build();
         this._contentLoadStarted = true;
@@ -417,6 +419,7 @@ module("lively.identity.LocalConstellations")
         this._view = view;
         this._note = null;
         this._friends = null;
+        this._listing = null;
         this._dropOpen = false;
         this._focusNext = view === "form" ? "name" : view === "join" ? "address" : null;
         this._draw();
@@ -589,10 +592,20 @@ module("lively.identity.LocalConstellations")
         var actions = el("div", "lcx-actions");
         if (rec.state === "open") actions.appendChild(this._btn("Open", "small", "lounge", function () { self._doOpenLounge(rec.address); }, { "aria-label": "Open " + rec.address }));
         if (rec.state === "give") actions.appendChild(this._btn("Give the key", "small solid", "give", function () { self._doGive(rec.address); }, { "aria-label": "Give the key of " + rec.address }));
+        if (rec.role === "owner" && this._canAdd(rec)) actions.appendChild(this._btn("Listing", "small", "listing", function () { self._doListingMenu(rec.address); }, { "aria-label": "Whether " + rec.address + " is listed on its host" }));
         if (this._canAdd(rec)) actions.appendChild(this._btn("Add a friend", "small", "invite", function () { self._doInviteMenu(rec.address); }, { "aria-label": "Add a friend to " + rec.address }));
         actions.appendChild(this._btn("Remove", "small plain", "remove", function () { self._doRemove(rec.address); }, { "aria-label": "Remove " + rec.address + " from the list" }));
         card.appendChild(actions);
 
+        var lst = this._listing;
+        if (lst && lst.address === rec.address) {
+          var lbox = el("div", "lcx-friends", null, { "data-lcx": "listing-box" });
+          lbox.appendChild(el("div", "lcx-friends-hdr", lst.listed
+            ? "Listed on " + rec.host + ": anyone who searches that host's list can find its name, how many people are in it, who may join and whether it is private."
+            : "Not listed on " + rec.host + ". Only people who know its address can find it.", { "data-lcx": "listing-state" }));
+          lbox.appendChild(self._btn(lst.listed ? "Take it off the list" : "List it", "small" + (lst.listed ? " plain" : " solid"), "listing-set", function () { self._doListingSet(rec.address, !lst.listed); }));
+          card.appendChild(lbox);
+        }
         var f = this._friends;
         if (f && f.address === rec.address) {
           var box = el("div", "lcx-friends", null, { "data-lcx": "friends" });
@@ -842,6 +855,7 @@ module("lively.identity.LocalConstellations")
         this._busy = false;
         this._view = "list";
         this._friends = null;
+        this._listing = null;
         this._note = problem ? { kind: "error", text: okText + " " + problem } : { kind: "ok", text: okText };
         this._draw();
         this.load();
@@ -988,11 +1002,39 @@ module("lively.identity.LocalConstellations")
         });
       },
 
+      // "Listing" on a row the person owns: reads (one plain GET, nothing asked of the person) whether the host lists it, and shows a box under the row that says so and
+      // offers the other way. A second press closes the box.
+      _doListingMenu: function (address) {
+        var self = this;
+        if (self._busy || !address) return;
+        if (self._listing && self._listing.address === address) { self._listing = null; self._drawContent(); return; }
+        self._friends = null;
+        lively.identity.localIdentity.cxListing(address, undefined, function (err, res) {
+          if (err) { self._note = self._noteFor(err); self._listing = null; self._drawContent(); return; }
+          self._note = null;
+          self._listing = { address: address, listed: !!(res && res.listed) };
+          self._drawContent();
+        });
+      },
+
+      // List it or take it off the list: the shell asks its question first, then signs the request; what comes back is the host's answer, which the shell has checked.
+      _doListingSet: function (address, listed) {
+        var self = this;
+        if (self._busy || !address) return;
+        self._listing = null;
+        self._asking();
+        lively.identity.localIdentity.cxListing(address, listed, function (err, res) {
+          if (err) { self._stay(err); return; }
+          self._wrote(res && res.listed ? res.address + " is listed on its host. Anyone who searches that host's list can find it." : res.address + " is off its host's list. People who know its address can still reach it.");
+        });
+      },
+
       // "Add a friend" on a row: the friends the person has added, listed under the row; choosing one asks the shell, which puts its own question.
       _doInviteMenu: function (address) {
         var self = this;
         if (self._busy || !address) return;
         if (self._friends && self._friends.address === address) { self._friends = null; self._drawContent(); return; }
+        self._listing = null;
         lively.identity.localIdentity.friendList(function (err, list) {
           if (err) { self._note = { kind: "error", text: "Could not read your friends: " + (err.message || err) }; self._drawContent(); return; }
           var friends = (list || []).filter(function (f) { return f && f.did; }).slice(0, 20);
