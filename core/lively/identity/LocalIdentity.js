@@ -355,6 +355,28 @@ module("lively.identity.LocalIdentity")
       hostClaim: function hostClaim(name, host, thenDo) { this._run("host.claim", { name: name, host: host }, CEREMONY_TIMEOUT_MS, thenDo); },
       hostRelease: function hostRelease(address, thenDo) { this._run("host.release", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
       hostMove: function hostMove(address, name, host, thenDo) { this._run("host.move", { address: address, name: name, host: host }, CEREMONY_TIMEOUT_MS, thenDo); },
+      // A claim or a move that a host holds for the hosts who run it to say yes to comes back as an ERROR whose `name` is "HostPending" and whose message is the
+      // sentence to show: nothing was given, so it is information, never "is yours".
+      //
+      // ─── running a host: the people who run a keo-server host (shell/shell.js host.registration, host.known, host.admin.*) ───────
+      // Nobody needs a name on a host to run it, so none of this is gated on names; the host says no, in its words, to anybody who does not run it.
+      //   hostKnown()              -> [host]   the hosts this device already knows of (where a name is held or a constellation is listed); no network
+      //   hostRegistration(host)   -> { host, registration: "open" | "approval" | "closed" }   how the host takes in new names: one plain read, no question
+      //   hostAdmin(op, host, fields) -> the host's answer, rebuilt by the shell. Each op is one signed request; the shell puts the question first and then the
+      //                              passkey (a READ asks only the first time for a host in a session). The ops and their answers:
+      //     me                       -> { host, role: null | "admin" | "owner", claimable, registration? }   (registration only when role is not null)
+      //     claim { code }           -> { host, role: "owner" }   the one-time code the host printed on its console
+      //     policy { policy }        -> { host, registration }    open, approval or closed
+      //     requests                 -> { host, registration, total, requests: [{ target, name, status: pending|approved|declined, time }] }   `target` is the asker's identity
+      //     decide { target, name, accept } -> { host, target, name, status }
+      //   (names, admins, add, remove are the shell's too; this window does not use them yet.)
+      hostKnown: function hostKnown(thenDo) { this._run("host.known", {}, 30000, thenDo); },
+      hostRegistration: function hostRegistration(host, thenDo) { this._run("host.registration", { host: host }, 30000, thenDo); },
+      hostAdmin: function hostAdmin(op, host, fields, thenDo) {
+        var args = { host: host };
+        Object.keys(fields || {}).forEach(function (k) { args[k] = fields[k]; });
+        this._run("host.admin." + op, args, CEREMONY_TIMEOUT_MS, thenDo);
+      },
       // ─── constellations: the groups a person is in on a keo-server host, and the keys of the private ones (shell/keo-cxview.js) ──────
       // The Constellations window asks; the shell reads the hosts and keeps the keys. What comes back is addresses, states and sentences ONLY (never a
       // key, a key change or a copy). Adding puts a question to the person (drawn by the shell), and so does opening keys, which then asks the passkey

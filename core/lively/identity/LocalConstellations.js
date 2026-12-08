@@ -19,6 +19,10 @@
  *                      invitation-only one says to ask an owner or an admin. Below it, "look through a host's list": a search of the constellations whose
  *                      owners chose to be listed on one of the hosts the person holds a name on (by a part of the name, a page at a time); Choose puts a
  *                      result's address in the field and looks it up, so joining is the same steps either way.
+ *   Host               (the bar's right edge, always there: nobody needs a name on a host to run it) running a host: the person types a host (the ones this device
+ *                      knows of are offered), "Look" asks the host whether they run it. A host with no owner offers the one-time code and "Become the owner"; one the
+ *                      person runs shows how it takes in new names (open, needs approval, closed) and the requests for a name with "Say yes" and "Turn down". It
+ *                      asks the shell (hostAdmin ...), which puts the question first and then the passkey; the window keeps what it was told only while it is open.
  *   Back sits at the far left of the bar on every screen but the list.
  * With no name on any host (the shell's own rule, shell.js needHostName) Create and Join are dimmed and a card says to register with a host first.
  * "Add a friend" on a row adds a friend of the person's to a constellation they own or administer, and "Give the key" (on a row whose log needs a key
@@ -174,6 +178,20 @@ module("lively.identity.LocalConstellations")
         ".lcx-facts .lcx-ms { font-size: 16px; color: var(--accent); flex: none; }",
         ".lcx-found-note { font-size: 11.5px; color: var(--text3); margin-top: 10px; line-height: 1.4; }",
 
+        // host: the bar's right-hand item, the host field, the role badge, the policy pills
+        ".lcx-hostpill { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); }",
+        ".lcx-pill:disabled { opacity: .5; cursor: default; }",
+        ".lcx-hostrow { display: flex; gap: 8px; align-items: flex-start; }",
+        ".lcx-hostrow .lcx-input { flex: 1; min-width: 0; margin-bottom: 10px; }",
+        ".lcx-hostrow .lcx-btn { margin-top: 1px; }",
+        ".lcx-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 12px; }",
+        ".lcx-chips:empty { display: none; }",
+        ".lcx-chips-l { font-size: 11px; color: var(--text3); }",
+        ".lcx-found-h { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }",
+        ".lcx-found-h .lcx-found-n { margin-bottom: 0; overflow-wrap: anywhere; }",
+        ".lcx-badge { display: inline-flex; align-items: center; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-soft-border); }",
+        ".lcx-segrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }",
+
         // join: looking through a host's list
         ".lcx-sep { margin: 20px 0 14px; border-top: 1px solid var(--border); }",
         ".lcx-sub { font-size: 13px; font-weight: 700; color: var(--text); margin-bottom: 3px; }",
@@ -248,7 +266,7 @@ module("lively.identity.LocalConstellations")
     var ConstellationsClass = lively.morphic.Box.subclass("lively.identity.LocalConstellations",
 
     "serialization", {
-      doNotSerialize: ["_bar", "_searchRow", "_content", "_tabEls", "_searchInput", "_drop", "_focusNext"],
+      doNotSerialize: ["_bar", "_searchRow", "_content", "_tabEls", "_searchInput", "_drop", "_focusNext", "_knownEl"],
     },
 
     "initialization", {
@@ -256,7 +274,7 @@ module("lively.identity.LocalConstellations")
       initialize: function ($super, bounds) {
         $super(bounds);
         this._isLocalConstellations = true;
-        this._view        = "list";     // list | pick | form | join
+        this._view        = "list";     // list | pick | form | join | host
         this._items       = null;       // what the shell answered: null until read, then the rows
         this._notice      = null;       // { waiting, text } or null: only the count is used (the menu bar's dot and the toast say the rest)
         this._collapsed   = {};         // section key -> true while that section is folded away
@@ -270,6 +288,7 @@ module("lively.identity.LocalConstellations")
         this._friends     = null;       // { address, list } while one row's friend picker is open
         this._listing     = null;       // { address, listed } while one row's listing box is open
         this._dropOpen    = false;
+        this._host        = { text: "", known: [], host: null, me: null, requests: null, code: "" };   // the Host screen: what was typed, and what the host said about the one looked at
         this._build();
         this._contentLoadStarted = true;
         this._draw();
@@ -421,8 +440,9 @@ module("lively.identity.LocalConstellations")
         this._friends = null;
         this._listing = null;
         this._dropOpen = false;
-        this._focusNext = view === "form" ? "name" : view === "join" ? "address" : null;
+        this._focusNext = view === "form" ? "name" : view === "join" ? "address" : view === "host" ? "host" : null;
         this._draw();
+        if (view === "host") this._readKnown();
       },
 
       _drawBar: function () {
@@ -461,6 +481,13 @@ module("lively.identity.LocalConstellations")
           });
           bar.appendChild(b);
         });
+        // Host sits on its own at the right edge (out of the centred group, which keeps its room); it is never dimmed: a name on a host is not needed to run one.
+        var hb = el("button", "lcx-pill lcx-hostpill" + (v === "host" ? " active" : ""), null, { type: "button", "data-lcx": "tab-host" });
+        hb.appendChild(ico("dns"));
+        hb.appendChild(document.createTextNode("Host"));
+        if (v === "host") hb.setAttribute("aria-current", "page");
+        hb.addEventListener("click", function () { self._go("host"); });
+        bar.appendChild(hb);
         this._layoutPane();
       },
 
@@ -480,12 +507,14 @@ module("lively.identity.LocalConstellations")
         else if (this._view === "pick") this._drawPick(c);
         else if (this._view === "form") this._drawForm(c);
         else if (this._view === "join") this._drawJoin(c);
+        else if (this._view === "host") this._drawHost(c);
         c.scrollTop = top;
         var f = this._focusNext;
         this._focusNext = null;
         if (f === "name") { var n = c.querySelector("[data-lcx=name]"); if (n) n.focus(); }
         if (f === "address") { var a = c.querySelector("[data-lcx=address]"); if (a) a.focus(); }
         if (f === "find") { var q = c.querySelector("[data-lcx=find-q]"); if (q) q.focus(); }
+        if (f === "host") { var hi = c.querySelector("[data-lcx=host-input]"); if (hi) hi.focus(); }
       },
 
       // The search row follows what the list holds (a search over nothing is not offered); the pane starts below it.
@@ -833,10 +862,164 @@ module("lively.identity.LocalConstellations")
       _drawContentKeepFocus: function (inp, which) {
         var s = inp.selectionStart, e = inp.selectionEnd;
         which = which || "address";
-        this._focusNext = which === "find-q" ? "find" : "address";
+        this._focusNext = which === "find-q" ? "find" : which === "host-input" ? "host" : "address";
         this._drawContent();
         var n = this._content.querySelector("[data-lcx=" + which + "]");
         if (n && s != null) { try { n.setSelectionRange(s, e); } catch (x) { /* not a text field: nothing to restore */ } }
+      },
+
+      // ── Host ─────────────────────────────────────────────────────────────────
+
+      _hostWords: function (host, policy) {
+        return policy === "open" ? "Anybody may be given a name on " + host + "."
+          : policy === "approval" ? "New people wait until the people who run " + host + " say yes."
+          : "Nobody new is given a name on " + host + ".";
+      },
+
+      _dateWords: function (iso) {
+        var t = Date.parse(iso), d = new Date(t);
+        if (isNaN(t)) return "";
+        return ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getMonth()] + " " + d.getDate();
+      },
+
+      // What was typed as a host, in the form the shell expects: a pasted link's scheme and trailing slash are dropped (the shell checks the rest).
+      _hostTyped: function () {
+        return String(this._host.text || "").trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/\/+$/, "");
+      },
+
+      // A host that is typed again is a new question: what the last one said belongs to the host it was asked of.
+      _clearHostResult: function () {
+        var h = this._host;
+        h.host = null; h.me = null; h.requests = null; h.code = "";
+      },
+
+      // The hosts this device knows of (no network), offered under the field; they are only a help, any host may be typed.
+      _readKnown: function () {
+        var self = this;
+        if (!lively.identity.localIdentity.isAvailable()) return;
+        lively.identity.localIdentity.hostKnown(function (err, list) {
+          if (!err && Array.isArray(list)) self._host.known = list.filter(function (x) { return typeof x === "string"; }).slice(0, 12);
+          self._fillKnown();
+        });
+      },
+
+      _fillKnown: function () {
+        var self = this, n = this._knownEl, h = this._host;
+        if (!n || !n.parentNode) return;
+        n.innerHTML = "";
+        if (!h.known.length) return;
+        n.appendChild(el("span", "lcx-chips-l", "Known:"));
+        h.known.forEach(function (host) {
+          var b = el("button", "lcx-btn small plain", host, { type: "button", "data-lcx": "host-known-option", "aria-label": "Use " + host });
+          b.addEventListener("click", function () { h.text = host; self._clearHostResult(); self._note = null; self._focusNext = "host"; self._drawContent(); });
+          n.appendChild(b);
+        });
+      },
+
+      _drawHost: function (c) {
+        var self = this, h = this._host;
+        c.appendChild(el("div", "lcx-hdr", "Run a host", { "data-lcx": "host-header" }));
+        c.appendChild(el("div", "lcx-hint", "A host is a server running keo-server. If you start one, or help run one, you look after it here. You do not need a name on a host to run it."));
+        c.appendChild(el("label", "lcx-label", "Host", { "for": "lcx-host-input" }));
+        var row = el("div", "lcx-hostrow");
+        var inp = el("input", "lcx-input", null, { type: "text", id: "lcx-host-input", "data-lcx": "host-input", placeholder: "example.com", autocomplete: "off", spellcheck: "false", maxlength: "253" });
+        inp.value = h.text || "";
+        inp.addEventListener("input", function () {
+          h.text = inp.value;
+          if (h.me || self._note) { self._clearHostResult(); self._note = null; self._drawContentKeepFocus(inp, "host-input"); }
+        });
+        inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); self._doHostLook(); } });
+        row.appendChild(inp);
+        row.appendChild(this._btn("Look", "", "host-look", function () { self._doHostLook(); }));
+        c.appendChild(row);
+        this._knownEl = el("div", "lcx-chips", null, { "data-lcx": "host-known" });
+        c.appendChild(this._knownEl);
+        this._fillKnown();
+        c.appendChild(el("div", "lcx-hint", "Looking asks the host whether you run it. You are asked once before anything is sent, then for your passkey, to show that host who you are. Nothing is changed by looking."));
+        var note = this._noteEl(false);
+        if (note) c.appendChild(note);
+        if (h.me && h.host) this._drawHostCard(c);
+      },
+
+      _drawHostCard: function (c) {
+        var self = this, h = this._host, me = h.me, host = h.host;
+        var card = el("div", "lcx-found", null, { "data-lcx": "host-card", "data-host": host });
+        var head = el("div", "lcx-found-h");
+        head.appendChild(el("div", "lcx-found-n", host, { "data-lcx": "host-name" }));
+        if (me.role) head.appendChild(el("span", "lcx-badge", me.role === "owner" ? "Owner" : "Admin", { "data-lcx": "host-role" }));
+        card.appendChild(head);
+
+        if (!me.role && me.claimable) {
+          card.appendChild(el("div", "lcx-found-note", "This host has no owner yet. Whoever types the one-time code it printed on its console becomes the owner, and decides who is let in and who else helps run it.", { "data-lcx": "host-claimable" }));
+          card.appendChild(el("label", "lcx-label", "One-time code", { "for": "lcx-host-code", style: "display:block; margin-top:12px" }));
+          var code = el("input", "lcx-input", null, { type: "text", id: "lcx-host-code", "data-lcx": "host-code", placeholder: "ABCDE-12345-FGHJK-MNPQR", autocomplete: "off", spellcheck: "false", maxlength: "64" });
+          code.value = h.code || "";
+          code.addEventListener("input", function () { h.code = code.value; });
+          code.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); self._doHostClaim(); } });
+          card.appendChild(code);
+          var sub = el("div", "lcx-submit");
+          sub.appendChild(this._btn("Become the owner", "solid", "host-claim", function () { self._doHostClaim(); }));
+          sub.appendChild(el("span", "lcx-status", "You will be asked once before anything is sent."));
+          card.appendChild(sub);
+          c.appendChild(card);
+          return;
+        }
+        if (!me.role) {
+          card.appendChild(el("div", "lcx-found-note", "You do not run this host. Only the people who run it can look after it here. If you should, ask its owner to add you.", { "data-lcx": "host-notadmin" }));
+          c.appendChild(card);
+          return;
+        }
+
+        card.appendChild(el("div", "lcx-label", "How it takes in new names", { style: "margin-top:12px" }));
+        var seg = el("div", "lcx-segrow", null, { role: "group", "aria-label": "How " + host + " takes in new names" });
+        [["open", "Open"], ["approval", "Needs approval"], ["closed", "Closed"]].forEach(function (p) {
+          var on = me.registration === p[0];
+          var b = el("button", "lcx-pill" + (on ? " active" : ""), p[1], { type: "button", "data-lcx": "policy-" + p[0], "aria-pressed": on ? "true" : "false" });
+          if (self._busy) b.disabled = true;
+          b.addEventListener("click", function () { self._doHostPolicy(p[0]); });
+          seg.appendChild(b);
+        });
+        card.appendChild(seg);
+        card.appendChild(el("div", "lcx-found-note", this._hostWords(host, me.registration), { "data-lcx": "policy-words", style: "margin-top:0" }));
+        c.appendChild(card);
+        this._drawHostRequests(c);
+      },
+
+      _drawHostRequests: function (c) {
+        var self = this, h = this._host, rq = h.requests, host = h.host;
+        var rows = rq ? rq.requests.slice().sort(function (a, b) { return (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1); }) : [];
+        var waiting = rows.filter(function (r) { return r.status === "pending"; }).length;
+        var head = el("div", "lcx-sec");
+        head.appendChild(ico("how_to_reg", "rgb(170,110,10)"));
+        head.appendChild(el("span", "lcx-sec-title", "Requests for a name", { "data-lcx": "requests-title" }));
+        head.appendChild(el("span", "lcx-sec-count", rq ? "· " + waiting + " waiting" + (rq.total > waiting ? " · " + rq.total + " in all" : "") : "", { "data-lcx": "requests-count" }));
+        head.appendChild(this._btn("Refresh", "small plain", "requests-refresh", function () { self._doHostRequests(); }));
+        c.appendChild(head);
+        if (!rq) { c.appendChild(el("div", "lcx-hint", "Reading the requests ...", { "data-lcx": "requests-reading" })); return; }
+        if (!rows.length) { c.appendChild(el("div", "lcx-hint", "Nobody has asked for a name on " + host + " yet.", { "data-lcx": "requests-none" })); return; }
+        var short = function (did) { return lively.identity.localIdentity.shortDid(did); };
+        rows.forEach(function (r) {
+          var card = el("div", "lcx-card" + (r.status === "pending" ? "" : " grey"), null, { "data-lcx": "request", "data-name": r.name, "data-status": r.status });
+          var top = el("div", "lcx-card-head");
+          top.appendChild(el("span", "lcx-card-name", r.name, { "data-lcx": "request-name" }));
+          top.appendChild(el("span", "lcx-card-addr", short(r.target) + (self._dateWords(r.time) ? " · " + self._dateWords(r.time) : ""), { "data-lcx": "request-who" }));
+          card.appendChild(top);
+          var meta = r.status === "pending" ? { icon: "hourglass_empty", rgb: [170, 110, 10], text: "Waiting for your answer" }
+            : r.status === "approved" ? { icon: "check_circle", rgb: [46, 125, 50], text: "Said yes: they can claim it by asking again" }
+            : { icon: "block", rgb: [110, 110, 120], text: "Turned down" };
+          var st = el("div", "lcx-card-state", null, { "data-lcx": "request-state" });
+          st.style.color = rgb(meta.rgb);
+          st.appendChild(ico(meta.icon));
+          st.appendChild(document.createTextNode(meta.text));
+          card.appendChild(st);
+          if (r.status === "pending") {
+            var acts = el("div", "lcx-actions");
+            acts.appendChild(self._btn("Say yes", "small solid", "request-yes", function () { self._doHostDecide(r, true); }, { "aria-label": "Say yes to the name " + r.name }));
+            acts.appendChild(self._btn("Turn down", "small plain", "request-no", function () { self._doHostDecide(r, false); }, { "aria-label": "Turn down the name " + r.name }));
+            card.appendChild(acts);
+          }
+          c.appendChild(card);
+        });
       },
     },
 
@@ -1078,6 +1261,93 @@ module("lively.identity.LocalConstellations")
           if (s.problems && s.problems.length) self._note = { kind: "error", text: said + " " + s.problems.join(" ") };
           else self._note = { kind: "ok", text: said };
           if (res && res.view) { self._take(res.view); self._draw(); } else self.load();
+        });
+      },
+
+      // ── Host: asking the host (the shell puts its question first, then the passkey) ──────────────────────────
+
+      // Look: asks whether the person runs the host. A host the person runs then has its requests read (no new question: the passkey was just given).
+      _doHostLook: function () {
+        var self = this;
+        if (self._busy) return;
+        var host = self._hostTyped();
+        if (!host) { self._note = { kind: "error", text: "Type the host." }; self._drawContent(); return; }
+        self._clearHostResult();
+        self._hostLoad(host, false);
+      },
+
+      _hostLoad: function (host, keepNote) {
+        var self = this, h = this._host;
+        self._busy = true;
+        if (!keepNote) self._note = { kind: "busy", text: "Asking " + host + " ... keo may ask you a question first." };
+        h.requests = null;
+        self._drawContent();
+        lively.identity.localIdentity.hostAdmin("me", host, {}, function (err, res) {
+          self._busy = false;
+          if (err) { self._note = self._noteFor(err); self._draw(); return; }
+          if (self._hostTyped() !== host) { self._drawContent(); return; }     // another host was typed meanwhile: that answer is not about it
+          h.host = host;
+          h.me = res;
+          if (!keepNote) self._note = null;
+          if (res && res.role) self._doHostRequests(); else self._drawContent();
+        });
+      },
+
+      // The requests for a name (a read: asks nothing of the person while the session holds a certificate for the host).
+      _doHostRequests: function () {
+        var self = this, h = this._host, host = h.host;
+        if (self._busy || !host || !h.me || !h.me.role) return;
+        self._busy = true;
+        self._drawContent();
+        lively.identity.localIdentity.hostAdmin("requests", host, {}, function (err, res) {
+          self._busy = false;
+          if (h.host !== host) { self._drawContent(); return; }
+          if (err) { self._note = self._noteFor(err); self._draw(); return; }
+          h.requests = res;
+          if (h.me && res && res.registration) h.me.registration = res.registration;
+          self._drawContent();
+        });
+      },
+
+      _doHostClaim: function () {
+        var self = this, h = this._host, host = h.host;
+        if (self._busy || !host) return;
+        var code = String(h.code || "").trim();
+        if (!code) { self._note = { kind: "error", text: "Type the one-time code the host printed." }; self._drawContent(); return; }
+        self._asking();
+        lively.identity.localIdentity.hostAdmin("claim", host, { code: code }, function (err) {
+          if (err) { self._stay(err); return; }
+          self._busy = false;
+          h.code = "";
+          self._note = { kind: "ok", text: "You are the owner of " + host + "." };
+          self._hostLoad(host, true);
+        });
+      },
+
+      _doHostPolicy: function (policy) {
+        var self = this, h = this._host, host = h.host;
+        if (self._busy || !host || !h.me || h.me.registration === policy) return;
+        self._asking();
+        lively.identity.localIdentity.hostAdmin("policy", host, { policy: policy }, function (err, res) {
+          if (err) { self._stay(err); return; }
+          self._busy = false;
+          if (h.me && h.host === host) { h.me.registration = res.registration; if (h.requests) h.requests.registration = res.registration; }
+          self._note = { kind: "ok", text: self._hostWords(host, res.registration) };
+          self._draw();
+        });
+      },
+
+      _doHostDecide: function (r, accept) {
+        var self = this, h = this._host, host = h.host;
+        if (self._busy || !host || !r) return;
+        self._asking();
+        lively.identity.localIdentity.hostAdmin("decide", host, { target: r.target, name: r.name, accept: accept }, function (err) {
+          if (err) { self._stay(err); return; }
+          self._busy = false;
+          var who = lively.identity.localIdentity.shortDid(r.target);
+          self._note = { kind: "ok", text: accept ? "You said yes to " + who + " for the name " + r.name + ". They can claim it by asking again." : "You turned down " + who + " for the name " + r.name + "." };
+          self._draw();
+          self._doHostRequests();
         });
       },
     }

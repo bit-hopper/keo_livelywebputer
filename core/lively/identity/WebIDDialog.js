@@ -329,6 +329,8 @@ module("lively.identity.WebIDDialog")
       // How a refusal reads: the person saying No to the shell's question is not an error, it is just that nothing happened.
       _noteFor: function (err) {
         var msg = String((err && err.message) || err || "That did not work.");
+        // A host that decides by approval holds the request: nothing was given and nothing went wrong, so it is information in the shell's own words. The typed name and host stay in their boxes.
+        if (err && err.name === "HostPending") return { kind: "info", text: msg };
         if (/not confirmed/i.test(msg)) return { kind: "info", text: msg + " Nothing was sent." };
         return { kind: "error", text: msg };
       },
