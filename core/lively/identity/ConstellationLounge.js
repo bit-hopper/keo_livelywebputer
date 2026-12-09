@@ -354,6 +354,11 @@ module("lively.identity.ConstellationLounge")
         // because the other things it opens up (an event card's RSVP, rooms) are not built for a constellation read on this device.
         this._localCanPost = false;
         this._localStatus = {};    // composer key -> the shell's sentence about the last refused or declined post from it
+        // What the shell says about the constellation itself with each feed: { isPrivate, members, member, join, created } (counts and yes/no, never who). null until the
+        // first answer; it says whether this is a public constellation, how many people are in it and whether this person may post (a member).
+        this._space = null;
+        this._joining = false;     // a Join pressed in the quick info panel is waiting for the shell's question and the host
+        this._joinNote = "";       // the shell's sentence about the last Join that did not happen
       },
     },
 
@@ -365,9 +370,11 @@ module("lively.identity.ConstellationLounge")
         this._loadQuickInfo();
       },
 
-      // A private constellation read on this device (keo, signed in with a local identity). opts: { address }, as the Constellations window lists it.
-      // There is no page from a host to start from, so the panel is made from what the address says; the feed, a card and its replies come from the shell
-      // (LocalIdentity cxFeed, cxCard, cxReplies). Only reading is built: no writing, rooms, events, members, presence, search or sorting yet.
+      // A constellation read on this device (keo, signed in with a local identity): a private one whose keys are open here, or a public one (a listed one may be
+      // opened before it is joined). opts: { address }, as the Constellations window lists it.
+      // There is no page from a host to start from, so the panel is made from what the address says and from what the shell says with the first feed (_applySpace);
+      // the feed, a card and its replies come from the shell (LocalIdentity cxFeed, cxCard, cxReplies). Writing is offered to a member only (a "+ Postcard" and plain-text
+      // replies, through cx.post); no rooms, events, member list, presence, search or sorting yet.
       openLocal: function (opts) {
         var address = String((opts && opts.address) || "");
         var m = /^(.*)\/c\/([^/]+)$/.exec(address);
@@ -376,11 +383,12 @@ module("lively.identity.ConstellationLounge")
         this._host = m ? m[1] : "";
         this._name = m ? m[2] : address;
         this._canWrite = false;
-        // Only a constellation whose keys are open is opened here (the Constellations window's Open button), so posting is offered; the shell still
-        // asks the person first and says in words why a post is refused.
-        this._localCanPost = true;
+        // Whether posting is offered is not known until the shell has answered with the first feed (_applySpace): a private one whose keys are open offers it, a
+        // public one only to a member. The shell still asks the person first and says in words why a post is refused.
+        this._localCanPost = false;
         this._isController = false;
-        this._quickInfo = { visibility: "private" };
+        this._quickInfo = {};
+        this._space = null;
         this._start();
       },
 
@@ -2260,7 +2268,7 @@ module("lively.identity.ConstellationLounge")
 
         // Plain text boxes with a flat height per line (kernel CLAUDE.md: a guessed font-based height clips the last line, a measured width does not).
         var ctx = document.createElement("canvas").getContext("2d");
-        function put(str, y, pt, r, g, b, bold) {
+        function put(str, y, pt, r, g, b, bold, gap) {
           ctx.font = (bold ? "bold " : "") + (pt * 4 / 3) + "px 'Atkinson Hyperlegible', Helvetica, Arial, sans-serif";
           var boxW = Math.max(60, w - avX * 2);
           var lines = Math.max(1, Math.ceil(ctx.measureText(str).width * 1.08 / (boxW - 8)));
@@ -2269,14 +2277,65 @@ module("lively.identity.ConstellationLounge")
             fontWeight: bold ? "bold" : "normal", fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
           t.eventsAreIgnored = true;
           self._quickInfoBox.addMorph(t);
-          return y + lines * 18 + 8;
+          return y + lines * 18 + (gap === undefined ? 8 : gap);   // a public constellation's panel has more lines under the name and keeps them close, so all of it fits
         }
-        var y = avY + AVATAR + 10;
+        var y = avY + AVATAR + 10, sp = this._space;
         y = put("c/" + this._name, y, 13, 30, 30, 30, true);
-        if (this._host) y = put("on " + this._host, y, 10, 110, 110, 118, false);
-        y = put("Private. Read on this device with the keys it holds.", y, 10, 110, 110, 118, false);
-        if (this._localNote) put(this._localNote, y + 6, 10, 150, 95, 10, false);
+        if (this._host) y = put("on " + this._host, y, 10, 110, 110, 118, false, sp && !sp.isPrivate ? 2 : undefined);
+        if (sp && sp.isPrivate) y = put("Private. Read on this device with the keys it holds.", y, 10, 110, 110, 118, false);
+        else if (sp) {
+          // The same two lines the host's own page has under the name, from what the shell can say: how many people, and when it began (the host's own time).
+          y = put("public \u00b7 " + sp.members + (sp.members === 1 ? " member" : " members"), y, 10, 110, 110, 118, false, 2);
+          if (sp.created) y = put("Created " + this._formatDate(sp.created), y, 10, 110, 110, 118, false, 6);
+          y = this._renderLocalPosting(y, put, sp);
+        }
+        if (this._localNote) put(this._localNote, y + (sp && !sp.isPrivate ? 0 : 6), 10, 150, 95, 10, false);
         this._disableDragging(this._quickInfoBox);
+      },
+
+      // Under the details of a public constellation: whether this person may post, and if not, why. A member is told so. Somebody who is not one is told that only a
+      // member may post and, if anyone may join, gets a Join button (the shell asks first, exactly as the Constellations window's Join does); if it is joined by
+      // invitation, who to ask. The shell's own sentence about a Join that did not happen is shown here in the error colour. -> the y below what was drawn.
+      _renderLocalPosting: function (y, put, sp) {
+        var self = this;
+        if (sp.member) y = put("You are a member, so you can post.", y, 10, 110, 110, 118, false, 4);
+        else if (sp.join === "open") {
+          y = put("You are not a member, so you cannot post here yet. Join to post a postcard or a comment.", y, 10, 110, 110, 118, false, 2);
+          var btn = new lively.morphic.Button(lively.rect(20, y, 96, 30));
+          this._quickInfoBox.addMorph(btn);
+          this._paintPillButton(btn, { label: this._joining ? "Joining\u2026" : "Join", fillCss: "#2f9e5b", textColor: Color.rgb(255, 255, 255), radius: 15 });
+          btn.toolTip = "Become a member of this constellation so you can post";
+          btn.onMouseDown = function () { self._doLocalJoin(btn); };
+          y += 34;
+        } else y = put("You are not a member, so you cannot post here. This constellation is joined by invitation: ask an owner or an admin to add you.", y, 10, 110, 110, 118, false, 4);
+        if (this._joinNote) y = put(this._joinNote, y, 10, 176, 42, 55, false, 4);
+        return y;
+      },
+
+      // Join, from the quick info panel: the shell asks the person (LocalIdentity cxJoin) and makes them a member on the host. Whatever it says about a Join that did not
+      // happen is kept and drawn under the button. After a Join the feed is read again, so the panel and the "+ Postcard" see a member.
+      _doLocalJoin: function (btn) {
+        var self = this;
+        if (this._joining) return;
+        this._joining = true;
+        this._joinNote = "";
+        if (btn) this._paintPillButton(btn, { label: "Joining\u2026", fillCss: "#2f9e5b", textColor: Color.rgb(255, 255, 255), radius: 15 });
+        lively.identity.localIdentity.cxJoin(this._address, function (err) {
+          self._joining = false;
+          if (err) { self._joinNote = (err && err.message) || "You did not join."; return self._renderQuickInfo(); }
+          self._fetchFeedLocal();
+        });
+      },
+
+      // What the shell says about the constellation, with every feed: public or private, how many people, whether this person is one, how it is joined, when it began.
+      // A shell that says nothing is an older one, and the lounge is a private one as before. The "+ Postcard" and the composers follow `_mayPostcard`, so the layout
+      // is made again here.
+      _applySpace: function (space) {
+        var sp = space && typeof space === "object" ? space : { isPrivate: true };
+        this._space = sp;
+        this._localCanPost = sp.isPrivate ? true : !!sp.member;
+        this._quickInfo = sp.isPrivate ? { visibility: "private" } : { visibility: "public", memberCount: sp.members, createdAt: sp.created };
+        if (this._geom) this._layout();
       },
 
       // The two side panels that need a host (rooms, members) say so, in place of drawing nothing. Both are drawn from the boxes' own extents, which
@@ -3660,6 +3719,7 @@ module("lively.identity.ConstellationLounge")
           self._feedCards = self._takeLocalRows(data.postcards);
           self._feedCursor = data.cursor || null;
           self._localNote = data.text || "";
+          self._applySpace(data.space);
           self._activeIndex = self._feedCards.length ? 0 : -1;
           self._renderQuickInfo();
           if (self._feedCards.length) self._showActiveCard();

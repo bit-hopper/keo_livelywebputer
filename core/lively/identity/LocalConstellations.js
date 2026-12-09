@@ -11,8 +11,8 @@
  * here is a request, never the act. Every sentence the shell sends back is shown as it comes.
  *
  * Screens (a tab bar over a pane, as ConstellationsBrowser.js has):
- *   My constellations  the list, grouped by what the person has to do (needs approval, key is due, needs attention, open, not ready yet, can't be read
- *                      here), one card a row; a search over the list; the one button that needs the passkey, "Approve", on the first group's header.
+ *   My constellations  the list, grouped by what the person has to do (needs approval, key is due, needs attention, open, not private, not ready yet,
+ *                      can't be read here), an Open button on the ones that can be read (keys open, or not private), one card a row; a search over the list; the one button that needs the passkey, "Approve", on the first group's header.
  *   + Create           three choices (Public; Private; Private, anyone may ask to join), then a name form: the host (one the person holds a name on), the
  *                      name, and for the private ones whether new people read what came before.
  *   Join               an address or link, "Look up" (what the host says: people, who may join, private or not), then Join only when it is open. An
@@ -408,7 +408,8 @@ module("lively.identity.LocalConstellations")
       //   attention    something is wrong and the person can look at it (a key that would not open, an address the host does not know)
       //   open         the keys made for the person are open on this device
       //   notready     nothing to do here; it can clear on its own (host not reachable, waiting for the host, no key made yet, not read yet)
-      //   cant         will not become readable here whatever the person does (not private, not made for the person); can be folded away
+      //   public       not private: nothing in it is sealed, so it is read from its host as it is, and Open shows its postcards
+      //   cant         will not become readable here whatever the person does (not made for the person); can be folded away
       _sections: function (items) {
         var defs = [
           { key: "approve",   title: "Needs your approval", icon: "key",              rgb: [170, 110, 10], states: ["approve"] },
@@ -416,7 +417,8 @@ module("lively.identity.LocalConstellations")
           { key: "attention", title: "Needs attention",     icon: "error",            rgb: [200, 40, 60],  states: ["trouble", "missing"] },
           { key: "open",      title: "Open",                icon: "lock_open",        rgb: [46, 125, 50],  states: ["open"] },
           { key: "notready",  title: "Not ready yet",       icon: "hourglass_empty",  rgb: [110, 110, 120], states: ["unreachable", "wait", "nokeys", "unchecked"] },
-          { key: "cant",      title: "Can't be read here",  icon: null,               rgb: [110, 110, 120], states: ["plain", "notin"], collapsible: true },
+          { key: "public",    title: "Not private",         icon: "public",           rgb: [70, 100, 150],  states: ["plain"] },
+          { key: "cant",      title: "Can't be read here",  icon: null,               rgb: [110, 110, 120], states: ["notin"], collapsible: true },
         ];
         var out = [];
         defs.forEach(function (d) {
@@ -630,7 +632,7 @@ module("lively.identity.LocalConstellations")
         card.appendChild(el("div", "lcx-card-text", rec.text, { "data-lcx": "sentence" }));
 
         var actions = el("div", "lcx-actions");
-        if (rec.state === "open") actions.appendChild(this._btn("Open", "small", "lounge", function () { self._doOpenLounge(rec.address); }, { "aria-label": "Open " + rec.address }));
+        if (rec.state === "open" || rec.state === "plain") actions.appendChild(this._btn("Open", "small", "lounge", function () { self._doOpenLounge(rec.address); }, { "aria-label": "Open " + rec.address }));
         if (rec.state === "give") actions.appendChild(this._btn("Give the key", "small solid", "give", function () { self._doGive(rec.address); }, { "aria-label": "Give the key of " + rec.address }));
         if (rec.role === "owner" && this._canAdd(rec)) actions.appendChild(this._btn("Listing", "small", "listing", function () { self._doListingMenu(rec.address); }, { "aria-label": "Whether " + rec.address + " is listed on its host" }));
         if (this._canAdd(rec)) actions.appendChild(this._btn("Add a friend", "small", "invite", function () { self._doInviteMenu(rec.address); }, { "aria-label": "Add a friend to " + rec.address }));
@@ -801,14 +803,16 @@ module("lively.identity.LocalConstellations")
           if (f.sealed) fact("lock", "Private" + (f.join === "open" ? ": you can read it after an owner or an admin gives you its key" : ""), "fact-private");
           else fact("visibility", "Not private", "fact-private");
           card.appendChild(facts);
+          var foundActs = el("div", "lcx-actions");
+          // A constellation that is not private can be looked at before it is joined (its postcards are in the clear): the lounge opens on it, and Join is there too.
+          if (!f.sealed) foundActs.appendChild(this._btn("Open", "small", "open-found", function () { self._doOpenLounge(f.address); }, { "aria-label": "Open " + f.address }));
           if (f.join !== "open") {
             // Somebody an owner has ALREADY added has no way in through Join (it is not open), so a plain way to put the address on the list is here: the shell asks
             // its question first, adds nothing to the host, and the list then says where the person stands (a constellation one is not in reads "Not made for you").
             card.appendChild(el("div", "lcx-found-note", "Ask an owner or an admin to add you. They can add you from their own window. If one already has, put it on your list so you can see its keys.", { "data-lcx": "invite-only" }));
-            var addRow = el("div", "lcx-actions");
-            addRow.appendChild(this._btn("Add to my list", "small", "addlist", function () { self._doAddToList(f.address); }));
-            card.appendChild(addRow);
+            foundActs.appendChild(this._btn("Add to my list", "small", "addlist", function () { self._doAddToList(f.address); }));
           }
+          if (foundActs.childNodes.length) card.appendChild(foundActs);
           c.appendChild(card);
           if (f.join === "open") {
             var jr = el("div", "lcx-submit");
@@ -1366,8 +1370,9 @@ module("lively.identity.LocalConstellations")
         });
       },
 
-      // "Open" on a row whose keys are open here: the lounge, a world of its own, as a page of the wiki is. The shell checks the address is on the list and, if
-      // it moves the world, this window goes with the world it was in; a refusal comes back as a sentence in the note.
+      // "Open" on a row whose keys are open here, on a row that is not private, and on a found constellation that is not private: the lounge, a world of its own, as a
+      // page of the wiki is. The shell checks the address is on the list (or, if it is not, that the host says it is not private) and, if it moves the world, this
+      // window goes with the world it was in; a refusal comes back as a sentence in the note.
       _doOpenLounge: function (address) {
         var self = this;
         if (self._busy || !address) return;
