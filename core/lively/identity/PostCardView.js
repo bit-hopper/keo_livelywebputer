@@ -269,7 +269,8 @@ module("lively.identity.PostCardView")
             "overflow:hidden",
             "text-overflow:ellipsis",
           ].join(";");
-          handleEl.textContent = "@" + this._handle;
+          // A name@host (what a constellation's host gave the author) is shown as it is; every other handle keeps its @ in front.
+          handleEl.textContent = String(this._handle).indexOf("@") >= 0 ? this._handle : "@" + this._handle;
           front.appendChild(handleEl);
           this._handleEl = handleEl;
 

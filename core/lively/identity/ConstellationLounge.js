@@ -324,6 +324,7 @@ module("lively.identity.ConstellationLounge")
         this._composerState = this._newComposerState(); // grow-with-text bookkeeping for the reel thread's composers (a mini-card row keeps its own in row.miniThread.composer) — see _wireComposerField
         this._mediaPicker = null;       // lazily created by _getMediaPicker — one controller shared by every composer, only one is ever open at a time
         this._didHandleCache = {};      // did -> handle, for authors not already in quickInfo.memberHandles
+        this._names = {};               // did -> name@host the shell found for an author on this device (see _noteName); only ever set from what the shell said
         this._bodyBoxCache = {};        // reply.objId -> {box, html, width, height} — see _renderCommentNode
         this._threadRerenderTimer = null;
 
@@ -3707,7 +3708,7 @@ module("lively.identity.ConstellationLounge")
       _takeLocalRows: function (rows) {
         var self = this;
         return (rows || []).map(function (r) {
-          if (r && r.objId && r.envelope) self._envelopes[r.objId] = r.envelope;
+          if (r && r.objId && r.envelope) self._envelopes[r.objId] = self._noteName(r.envelope);
           return { objId: r.objId, replies: r.replies || 0 };
         });
       },
@@ -4105,7 +4106,7 @@ module("lively.identity.ConstellationLounge")
           var self = this;
           return lively.identity.localIdentity.cxCard(this._address, objId, function (err, r) {
             if (err || !r || !r.postcard || !r.postcard.envelope) return thenDo(err || new Error("no such post"));
-            self._envelopes[objId] = r.postcard.envelope;
+            self._envelopes[objId] = self._noteName(r.postcard.envelope);
             thenDo(null, r.postcard.envelope);
           });
         }
@@ -4128,10 +4129,25 @@ module("lively.identity.ConstellationLounge")
       // thenDo(err, ...), since a lookup failure just means the caller
       // falls back to whatever null-handle behavior it already has.
       // Read on this device a person has no handle: the person's own label for oneself, and the short form of a DID for anybody else.
+      // A name@host the constellation's own host gave the author, when the shell found one and checked it (it sends it as `authorName` on the envelope), comes first: a
+      // person is shown as name@host, never as a bare name, because the same name on another host is another person.
       _localName: function (did) {
+        if (Object.prototype.hasOwnProperty.call(this._names, did)) return this._names[did];
         var user = lively.identity.did.currentUser();
         if (user && user.did === did) return lively.identity.did.displayHandle() || lively.identity.localIdentity.shortDid(did);
         return lively.identity.localIdentity.shortDid(did);
+      },
+
+      // Keeps the name the shell put on an envelope. A name seen once stays for this window even if a later answer carries none (the shell could not ask the host that time).
+      _noteName: function (envelope) {
+        if (envelope && typeof envelope.did === "string" && typeof envelope.authorName === "string" && envelope.authorName) this._names[envelope.did] = envelope.authorName;
+        return envelope;
+      },
+
+      // How an author is written above a card or a comment: a name@host as it is, anything else (a short form of a DID) with the @ it has always had.
+      _handleLabel: function (handle, did) {
+        if (handle && handle.indexOf("@") >= 0) return handle;
+        return "@" + (handle || (did || "").slice(0, 10) + "…");
       },
 
       _resolveHandle: function (did, thenDo) {
@@ -4534,7 +4550,7 @@ module("lively.identity.ConstellationLounge")
         var textX = x + COMMENT_AVATAR + 4;
         var textW = Math.max(60, rowW - COMMENT_AVATAR - 4);
 
-        var handleStr = "@" + (reply._handle || (reply.did || "").slice(0, 10) + "…");
+        var handleStr = self._handleLabel(reply._handle, reply.did);
         var header = lively.morphic.Text.makeLabel(
           handleStr + "  ·  " + self._formatRelativeTime(reply.created),
           { fontSize: 10.5, textColor: COMMENT_META_COLOR });
@@ -4836,7 +4852,7 @@ module("lively.identity.ConstellationLounge")
             if (err) return thenDo(err);
             // The thread reads `did` and `created` off a reply; the body is read from its envelope, which came with it.
             thenDo(null, (data.postcards || []).map(function (r) {
-              self._envelopes[r.objId] = r.envelope;
+              self._envelopes[r.objId] = self._noteName(r.envelope);
               return { objId: r.objId, did: r.envelope.did, created: r.envelope.created, replies: r.replies || 0 };
             }));
           });
@@ -5021,7 +5037,7 @@ module("lively.identity.ConstellationLounge")
         var textX = x + COMMENT_AVATAR + 4;
         var textW = Math.max(60, rowW - COMMENT_AVATAR - 4);
 
-        var handleStr = "@" + (reply._handle || (reply.did || "").slice(0, 10) + "…");
+        var handleStr = self._handleLabel(reply._handle, reply.did);
         var header = lively.morphic.Text.makeLabel(
           handleStr + "  ·  " + self._formatRelativeTime(reply.created),
           { fontSize: 10.5, textColor: COMMENT_META_COLOR });
