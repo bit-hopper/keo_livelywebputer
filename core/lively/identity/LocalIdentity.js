@@ -439,6 +439,15 @@ module("lively.identity.LocalIdentity")
       cxFeed: function cxFeed(address, o, thenDo) { o = o || {}; this._run("cx.feed", { address: address, limit: o.limit, cursor: o.cursor }, 90000, thenDo); },
       cxCard: function cxCard(address, id, thenDo) { this._run("cx.card", { address: address, id: id }, 90000, thenDo); },
       cxReplies: function cxReplies(address, id, o, thenDo) { o = o || {}; this._run("cx.replies", { address: address, id: id, limit: o.limit, cursor: o.cursor }, 90000, thenDo); },
+      // The rooms ("clusters") of a constellation, to look at (shell/keo-hostclient.js rooms and keo-cxfeed.js room). Neither changes anything.
+      //   cxRooms(address, { mine, after, limit }) -> { address, signed, entries: [{ address, name, members, join, sealed, history, voice, video, ephemeral }], next }
+      //                        `mine` false or left out lists the rooms anybody may see: plain reads, nothing asked of the person. `mine: true` asks the host, in the person's
+      //                        name, for the private ones they may see too: the shell puts a question first only while no certificate for that host is held, and the passkey
+      //                        follows that, so it uses the ceremony's timeout. `next` is where the next page starts (null at the end).
+      //   cxRoom(address)                    -> { address, parent, join, sealed, voice, video, ephemeral, look, lookState: "none" | "open" | "wait" | "broken", why? }
+      //                        one room's settings and look, read from its own log; a private room's look is opened with the key this device holds ("wait" when it holds none)
+      cxRooms: function cxRooms(address, o, thenDo) { o = o || {}; this._run("cx.rooms", { address: address, mine: o.mine === true, after: o.after, limit: o.limit }, o.mine === true ? CEREMONY_TIMEOUT_MS : 60000, thenDo); },
+      cxRoom: function cxRoom(address, thenDo) { this._run("cx.room", { address: address }, 90000, thenDo); },
       // Writing a postcard into a private constellation on the person's list (shell/keo-cxwrite.js post). The card is { v: 1, kind: "postcard", title, doc }
       // (plus replyTo: { id } for a reply). The shell checks it, puts a question to the person (drawn by the shell), and only after
       // a "yes" seals it under the group key held on this device and sends it, so the ceremony's timeout applies. A refusal or a "No" comes back as an error
