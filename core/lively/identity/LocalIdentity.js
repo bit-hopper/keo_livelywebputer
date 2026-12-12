@@ -448,6 +448,14 @@ module("lively.identity.LocalIdentity")
       //                        one room's settings and look, read from its own log; a private room's look is opened with the key this device holds ("wait" when it holds none)
       cxRooms: function cxRooms(address, o, thenDo) { o = o || {}; this._run("cx.rooms", { address: address, mine: o.mine === true, after: o.after, limit: o.limit }, o.mine === true ? CEREMONY_TIMEOUT_MS : 60000, thenDo); },
       cxRoom: function cxRoom(address, thenDo) { this._run("cx.room", { address: address }, 90000, thenDo); },
+      // A call in a private constellation or room (shell/keo-cxcall.js, sound only). cxCall(address) only ASKS: the shell refuses in words what cannot be done (the answer is then an
+      // error carrying its sentence) and otherwise puts its own panel in front of the person, who must click Join there before anything is captured; the answer is { address, state:
+      // "asking" }. The world is never given a stream, a key or a ticket. cxCallState() reads { state: "asking" | "joining" | "active" | "ended", mic, people, names } or null;
+      // cxCallMute() turns the microphone OFF (the world cannot turn it on); cxCallEnd() leaves. The shell also sends the world "cxcall" events with the same fields.
+      cxCall: function cxCall(address, thenDo) { this._run("cx.call", { address: address }, 90000, thenDo); },
+      cxCallState: function cxCallState(thenDo) { this._run("cx.call.state", {}, 30000, thenDo); },
+      cxCallMute: function cxCallMute(thenDo) { this._run("cx.call.lower", { what: "mic" }, 30000, thenDo); },
+      cxCallEnd: function cxCallEnd(thenDo) { this._run("cx.call.end", {}, 30000, thenDo); },
       // Writing a postcard into a private constellation on the person's list (shell/keo-cxwrite.js post). The card is { v: 1, kind: "postcard", title, doc }
       // (plus replyTo: { id } for a reply). The shell checks it, puts a question to the person (drawn by the shell), and only after
       // a "yes" seals it under the group key held on this device and sends it, so the ceremony's timeout applies. A refusal or a "No" comes back as an error

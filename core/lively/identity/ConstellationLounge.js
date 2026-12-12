@@ -2436,7 +2436,7 @@ module("lively.identity.ConstellationLounge")
       },
 
       _openClusterDetail: function (entry) {
-        var self = this, st = this._localRooms, shown = { entry: entry, state: "loading", room: null, error: "", member: null, joining: false, joinNote: "" };
+        var self = this, st = this._localRooms, shown = { entry: entry, state: "loading", room: null, error: "", member: null, joining: false, joinNote: "", calling: false, callNote: "" };
         st.detail = shown;
         this._spacesBox.renderContext().shapeNode.scrollTop = 0;
         this._renderLocalClusters();
@@ -2470,6 +2470,20 @@ module("lively.identity.ConstellationLounge")
           else d.member = true;
           self._renderLocalClusters();
           if (!err && !st.busy) self._loadLocalRooms(st.signed, null);
+        });
+      },
+
+      // Join call, from a cluster's page: ask the shell (LocalIdentity cxCall). Its panel, not this window, takes the person's click that starts the sound.
+      _startClusterCall: function () {
+        var self = this, d = this._localRooms.detail;
+        if (!d || d.calling) return;
+        d.calling = true;
+        d.callNote = "";
+        this._renderLocalClusters();
+        lively.identity.localIdentity.cxCall(d.entry.address, function (err) {
+          d.calling = false;
+          if (err) d.callNote = (err && err.message) || "The call could not be started.";
+          self._renderLocalClusters();
         });
       },
 
@@ -2743,7 +2757,22 @@ module("lively.identity.ConstellationLounge")
           }
           if (d.joinNote) yy = this._clusterText(card, d.joinNote, PAD, yy, inW, { color: Color.rgb(150, 95, 10), gap: 6 });
         }
-        yy = this._clusterText(card, "Voice, video and chat are not available on this screen yet.", PAD, yy + 4, inW, { italic: true, color: inkSoft, gap: 6 });
+        // A call (sound only for now): offered to a member of a private cluster that has voice. The button only ASKS the shell, which refuses in words what cannot be done and
+        // otherwise raises its own panel, where the person clicks Join before anything is captured; whatever it says is drawn under the button.
+        var callable = !!(r && r.voice && r.sealed && d.member === true);
+        if (callable) {
+          var cb = new lively.morphic.Button(lively.rect(PAD, yy + 6, 112, 30));
+          card.addMorph(cb);
+          this._paintPillButton(cb, { label: d.calling ? "Asking…" : "Join call", fillCss: "#2f9e5b", textColor: Color.rgb(255, 255, 255), radius: 15 });
+          cb.toolTip = "Talk with the people of this cluster";
+          cb.renderContext().shapeNode.setAttribute("data-cluster-call", "1");
+          cb.onMouseDown = function () { self._startClusterCall(); };
+          yy += 42;
+        } else if (r && r.voice && !r.sealed) {
+          yy = this._clusterText(card, "Calls are only made in private clusters for now.", PAD, yy + 4, inW, { color: inkSoft, gap: 6 });
+        }
+        if (d.callNote) yy = this._clusterText(card, d.callNote, PAD, yy, inW, { color: Color.rgb(150, 95, 10), gap: 6 });
+        yy = this._clusterText(card, callable || (r && r.voice) ? "Video and chat are not available on this screen yet." : "Voice, video and chat are not available on this screen yet.", PAD, yy + 4, inW, { italic: true, color: inkSoft, gap: 6 });
         card.setExtent(lively.pt(cardW, yy + PAD - 4));
       },
 
