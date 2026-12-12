@@ -62,6 +62,7 @@ module("lively.identity.MenuBarEntry")
         if (!t) return;
         if (t._hideTimer) clearTimeout(t._hideTimer);
         if (t.owner) t.remove();
+        this._placeCallToast();
       },
 
       showKeysToast: function (n) {
@@ -120,6 +121,7 @@ module("lively.identity.MenuBarEntry")
         box.enableFixedPositioning();
         box._hideTimer = setTimeout(function () { if (self._keysToast === box) self.hideKeysToast(); }, this.TOAST_MS);
         this._keysToast = box;
+        this._placeCallToast();
       },
 
       refreshWaitingKeys: function () {
@@ -146,6 +148,141 @@ module("lively.identity.MenuBarEntry")
         if (this._keysTimer) clearInterval(this._keysTimer);
         this._keysTimer = null;
         this.setWaitingKeys(0);
+      },
+    });
+
+    // A CALL going on in a private constellation the person is in (a local identity only), told the way the waiting keys are: a box above the ambient presence panel, with a
+    // green "Join" and a "Dismiss". The calls come from the shell's own last reading (localIdentity.cxCalls: members announce a call when they join and leave it, the shell reads
+    // the constellations' logs at most once a minute and says which calls are on, never a DID or a key), so asking often costs nothing and nothing is asked of a host or the
+    // person. The box says who is in the call and where, and STAYS while the call is on (it has no timer: a call is not a thing that passes by itself); it goes when the call
+    // ends, when the person joins, or on "Dismiss", which hides that call for this session (a call somebody new joins afterwards is shown again). One call is shown at a
+    // time, the one the shell lists first; the next one follows when it goes. "Join" does what the Join call button of a cluster's page does: it ASKS the shell for the call
+    // and the shell puts its own panel in front of the person, where the microphone is asked for only by a real click on its Join. A refusal (a key that is due, a call that
+    // ended) is said in the box in the shell's words. It sits above the keys box when both are there.
+    Object.extend(lively.identity.MenuBarEntry, {
+      CALLS_POLL_MS: 30000,
+      _callsTimer: null,
+      _callToast: null,
+
+      showCallToast: function (call) {
+        var self = this, world = lively.morphic.World.current();
+        if (!world) return;
+        this.hideCallToast();
+        var W = 340, H = 92, n = call.count, nm = call.names || [];
+        var who = n === 1 ? nm[0] + " is in a call" : n === 2 ? nm[0] + " and " + nm[1] + " are in a call" : nm[0] + ", " + nm[1] + " and " + (n - 2) + (n - 2 === 1 ? " other" : " others") + " are in a call";
+        var box = new lively.morphic.Box(lively.rect(0, 0, W, H));
+        box.name = "CallToast";
+        box.isEpiMorph = true;
+        box._address = call.address;
+        box._callId = call.id;
+        box.applyStyle({ fill: Color.rgb(255, 247, 230), borderRadius: 12, borderWidth: 1, borderColor: Color.rgb(238, 205, 140) });
+        box.draggingEnabled = false; box.droppingEnabled = false; box.grabbingEnabled = false;
+
+        var icon = new lively.morphic.Text(lively.rect(8, 32, 28, 28), "call");
+        icon.applyStyle({ allowInput: false, selectable: false, clipMode: "hidden", fontFamily: "'Material Symbols Rounded'", fontSize: 15, align: "center",
+          whiteSpaceHandling: "pre", padding: lively.Rectangle.inset(0, 0, 0, 0), textColor: Color.rgb(47, 158, 91), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+        icon.eventsAreIgnored = true;
+        box.addMorph(icon);
+
+        var say = function (str, y, h, pt, rgb, bold, name) {
+          var t = new lively.morphic.Text(lively.rect(40, y, W - 40 - 104, h), str);
+          t.applyStyle({ allowInput: false, selectable: false, fontSize: pt, textColor: Color.rgb(rgb[0], rgb[1], rgb[2]),
+            fontWeight: bold ? "bold" : "normal", fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+          t.eventsAreIgnored = true;
+          t.name = name;
+          box.addMorph(t);
+          return t;
+        };
+        say(who, 10, 36, 11, [30, 30, 30], true, "callToastTitle");
+        say(call.address, 48, 36, 10, [90, 90, 98], false, "callToastText");
+
+        var button = function (label, y, name, green) {
+          var b = new lively.morphic.Button(lively.rect(W - 12 - 80, y, 80, 26), label);
+          var fill = green ? Color.rgb(0x2f, 0x9e, 0x5b) : Color.rgb(0x6b, 0x70, 0x80);
+          b.applyStyle({ fill: fill, borderColor: fill, borderRadius: 13, fontSize: 12, textColor: Color.white, borderWidth: 1 });
+          b.setAppearanceStylingMode(false);
+          b.setBorderStylingMode(false);
+          b.name = name;
+          box.addMorph(b);
+          var shape = b.label && b.label.renderContext().shapeNode;
+          if (shape) { shape.style.color = "#fff"; var kids = shape.querySelectorAll("*"); for (var i = 0; i < kids.length; i++) kids[i].style.color = "#fff"; }
+          return b;
+        };
+        var join = button("Join", 14, "callToastJoin", true), dismiss = button("Dismiss", 52, "callToastDismiss", false);
+        join.addScript(function doAction() {
+          var NS = lively.identity.MenuBarEntry, t = NS._callToast;
+          if (!t || !lively.identity.localIdentity) return;
+          var text = t.get("callToastText");
+          lively.identity.localIdentity.cxCall(t._address, function (err) {
+            if (err) { if (text && NS._callToast === t) text.textString = err.message || String(err); return; }
+            // the shell's panel is in front of the person now: this box has done its part
+            setTimeout(function () { if (NS._callToast === t) NS.hideCallToast(); NS.refreshCalls(); }, 0);
+          });
+        });
+        lively.bindings.connect(join, "fire", join, "doAction");
+        dismiss.addScript(function doAction() {
+          var NS = lively.identity.MenuBarEntry, t = NS._callToast;
+          if (!t || !lively.identity.localIdentity) return;
+          var address = t._address, id = t._callId;
+          lively.identity.localIdentity.cxCallsDismiss(address, id, function () { NS.refreshCalls(); });
+          setTimeout(function () { if (NS._callToast === t) NS.hideCallToast(); }, 0);
+        });
+        lively.bindings.connect(dismiss, "fire", dismiss, "doAction");
+
+        world.addMorph(box);
+        box.enableFixedPositioning();
+        this._callToast = box;
+        this._placeCallToast();
+      },
+
+      // Above the keys box when there is one, else above the presence panel, right edges together; with no panel, the lower right corner of the screen.
+      _placeCallToast: function () {
+        var box = this._callToast, world = lively.morphic.World.current();
+        if (!box || !world || !box.owner) return;
+        var W = box.getExtent().x, H = box.getExtent().y;
+        var P = lively.identity.AmbientPresencePanel, panel = P && P._panel && P._panel.world() ? P._panel : null, vb = world.visibleBounds();
+        var keys = this._keysToast && this._keysToast.owner ? this._keysToast : null;
+        var right = panel ? panel.getPosition().x + panel.getExtent().x : vb.right() - 12;
+        var base = keys ? keys.getPosition().y : (panel ? panel.getPosition().y : vb.bottom() - 12);
+        box.setPosition(lively.pt(right - W, base - H - 8));
+      },
+
+      hideCallToast: function () {
+        var t = this._callToast;
+        this._callToast = null;
+        if (t && t.owner) t.remove();
+      },
+
+      // what the shell says is going on: the first call it lists is shown, the box left alone while it is still the same call
+      setCalls: function (calls) {
+        var first = calls && calls[0], t = this._callToast;
+        if (!first) { this.hideCallToast(); return; }
+        if (t && t._address === first.address && t._callId === first.id) return;
+        this.showCallToast(first);
+      },
+
+      refreshCalls: function () {
+        var self = this, did = lively.identity && lively.identity.did;
+        var user = did && did.isLoggedIn() && did.currentUser();
+        if (!user || !user.local || !lively.identity.localIdentity || !lively.identity.localIdentity.isAvailable() || !lively.identity.localIdentity.cxCalls) return;
+        lively.identity.localIdentity.cxCalls(function (err, r) {
+          // a sign-out while the question was out must not bring the box back; a read that fails keeps what is shown
+          if (err || !r || !did.isLoggedIn()) return;
+          self.setCalls(r.calls);
+        });
+      },
+
+      startCalls: function () {
+        var self = this;
+        if (this._callsTimer) return;
+        this._callsTimer = setInterval(function () { if (!document.hidden) self.refreshCalls(); }, this.CALLS_POLL_MS);
+        this.refreshCalls();
+      },
+
+      stopCalls: function () {
+        if (this._callsTimer) clearInterval(this._callsTimer);
+        this._callsTimer = null;
+        this.hideCallToast();
       },
     });
 
@@ -604,6 +741,8 @@ module("lively.identity.MenuBarEntry")
           if (loggedIn && user.local) lively.identity.MenuBarEntry.startLocalMessages();
           if (loggedIn && user.local) lively.identity.MenuBarEntry.startWaitingKeys();
           else lively.identity.MenuBarEntry.stopWaitingKeys();
+          if (loggedIn && user.local) lively.identity.MenuBarEntry.startCalls();
+          else lively.identity.MenuBarEntry.stopCalls();
         },
 
         // A small red dot on the entry's top-right corner while there are

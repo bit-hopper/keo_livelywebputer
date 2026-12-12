@@ -456,6 +456,12 @@ module("lively.identity.LocalIdentity")
       cxCallState: function cxCallState(thenDo) { this._run("cx.call.state", {}, 30000, thenDo); },
       cxCallMute: function cxCallMute(thenDo) { this._run("cx.call.lower", { what: "mic" }, 30000, thenDo); },
       cxCallEnd: function cxCallEnd(thenDo) { this._run("cx.call.end", {}, 30000, thenDo); },
+      // The calls going on in the private constellations the person is in (members make a sealed announcement when they join and leave one). cxCalls() reads what the shell knows
+      // and asks no host and no passkey (the shell reads the hosts itself, at most once a minute): { calls: [{ address, id, count, names }], checkedAt } where `count` is the
+      // people in it (not the person), `names` at most four ("name@host" or "Someone"), `id` the call as it stood (a call somebody new joined has a new id). Never a DID or a key.
+      // cxCallsDismiss(address, id) hides one call for this session -> { dismissed }. Joining is cxCall(address) and the person's own click in the shell's panel.
+      cxCalls: function cxCalls(thenDo) { this._run("cx.calls", {}, 30000, thenDo); },
+      cxCallsDismiss: function cxCallsDismiss(address, id, thenDo) { this._run("cx.calls.dismiss", { address: address, id: id }, 30000, thenDo); },
       // Writing a postcard into a private constellation on the person's list (shell/keo-cxwrite.js post). The card is { v: 1, kind: "postcard", title, doc }
       // (plus replyTo: { id } for a reply). The shell checks it, puts a question to the person (drawn by the shell), and only after
       // a "yes" seals it under the group key held on this device and sends it, so the ceremony's timeout applies. A refusal or a "No" comes back as an error
