@@ -444,7 +444,8 @@ module("lively.identity.LocalIdentity")
       //                        `mine` false or left out lists the rooms anybody may see: plain reads, nothing asked of the person. `mine: true` asks the host, in the person's
       //                        name, for the private ones they may see too: the shell puts a question first only while no certificate for that host is held, and the passkey
       //                        follows that, so it uses the ceremony's timeout. `next` is where the next page starts (null at the end).
-      //   cxRoom(address)                    -> { address, parent, join, sealed, voice, video, ephemeral, look, lookState: "none" | "open" | "wait" | "broken", why? }
+      //   cxRoom(address)                    -> { address, parent, join, sealed, voice, video, ephemeral, look, lookState: "none" | "open" | "wait" | "broken", why?, manage }
+      //                        `manage` is whether the person is an owner or an admin of this room (a screen offers the settings gear only then; the shell refuses anybody else)
       //                        one room's settings and look, read from its own log; a private room's look is opened with the key this device holds ("wait" when it holds none)
       cxRooms: function cxRooms(address, o, thenDo) { o = o || {}; this._run("cx.rooms", { address: address, mine: o.mine === true, after: o.after, limit: o.limit }, o.mine === true ? CEREMONY_TIMEOUT_MS : 60000, thenDo); },
       cxRoom: function cxRoom(address, thenDo) { this._run("cx.room", { address: address }, 90000, thenDo); },
@@ -454,6 +455,11 @@ module("lively.identity.LocalIdentity")
       //                        a parent that is itself a room, not an owner or an admin, no name on any host) comes back in words with nothing asked. `keyed` is false for a private
       //                        room that was made but whose first key was not; `problem` says why.
       cxMakeRoom: function cxMakeRoom(args, thenDo) { this._run("cx.makeroom", args || {}, CEREMONY_TIMEOUT_MS, thenDo); },
+      // Changing a room ("cluster") that exists: its settings and its look, all at once (a question from the shell, then at most one passkey: the ceremony's timeout).
+      //   cxRoomSet({ address, voice, video, ephemeral, join: "open" | "invite", look: { title?, activity?, pinned? } }) -> { address, id, seq }
+      //                        EVERYTHING is stated each time: a flag or a look field left out is off or cleared. Only an owner or an admin of the room may; a private room's key
+      //                        must be held on this device and none due. Every refusal the shell can see comes back in words with nothing asked.
+      cxRoomSet: function cxRoomSet(args, thenDo) { this._run("cx.roomset", args || {}, CEREMONY_TIMEOUT_MS, thenDo); },
       // A call in a private constellation or room (shell/keo-cxcall.js, sound only). cxCall(address) only ASKS: the shell refuses in words what cannot be done (the answer is then an
       // error carrying its sentence) and otherwise puts its own panel in front of the person, who must click Join there before anything is captured; the answer is { address, state:
       // "asking" }. The world is never given a stream, a key or a ticket. cxCallState() reads { state: "asking" | "joining" | "active" | "ended", mic, people, names } or null;

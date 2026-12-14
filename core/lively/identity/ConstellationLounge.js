@@ -2522,6 +2522,32 @@ module("lively.identity.ConstellationLounge")
         });
       },
 
+      // The gear on a cluster's card opens the settings window (ClusterSettingsDialog: LocalIdentity cxRoom to read, cxRoomSet to change, the shell's cx.roomset). It asks the person
+      // nothing of its own: the shell's question is part of the act. When something was changed the window closes and calls back here, and what the lounge held of that cluster
+      // (its look on the card, its page, its entry in the host's list) is read again.
+      _openClusterSettings: function (entry) {
+        var self = this;
+        lively.require("lively.identity.ClusterSettingsDialog").toRun(function () {
+          lively.identity.ClusterSettingsDialog.open({ address: entry.address, name: entry.name, onSaved: function (r) { self._clusterChanged(entry, r); } });
+        });
+      },
+
+      _clusterChanged: function (entry) {
+        var self = this, st = this._localRooms;
+        if (!this._spacesBox || !this._spacesBox.world()) return;      // the lounge was left while the window was open
+        delete st.looks[entry.address];
+        st.madeNote = "Changed " + entry.name + ".";
+        st.madeWarn = false;
+        this._spacesBox.renderContext().shapeNode.scrollTop = 0;
+        this._renderLocalClusters();
+        // the list carries who may join, voice, video and whether the chat is kept, so it is read again too; the looks of the cards come after it
+        var tries = 0;
+        (function reload() {
+          if (st.busy && tries++ < 40) return void setTimeout(reload, 250);
+          self._loadLocalRooms(st.signed, null);
+        })();
+      },
+
       // The cluster was made. A private cluster whose first key failed exists all the same: the shell's sentence says so and what to do.
       _clusterMade: function (r) {
         var self = this, st = this._localRooms;
@@ -2752,7 +2778,35 @@ module("lively.identity.ConstellationLounge")
           this._clusterText(card, "· " + look.activity, PAD + peopleW, yy, cw - PAD * 2 - peopleW, { pt: 9, italic: true, oneLine: true, lineH: 16 });
         }
         yy += 22;
-        this._clusterText(card, this._clusterJoinWords(e.join).replace(/^./, function (c) { return c.toUpperCase(); }), PAD, yy, cw - PAD * 2, { pt: 9, oneLine: true, lineH: 16 });
+        this._clusterText(card, this._clusterJoinWords(e.join).replace(/^./, function (c) { return c.toUpperCase(); }), PAD, yy, cw - PAD * 2 - 34, { pt: 9, oneLine: true, lineH: 16 });
+        // Settings gear, bottom right: for an owner or an admin of THIS cluster (the shell's cx.room says `manage`; it refuses anybody else whatever is drawn). It opens the
+        // settings window, not the page.
+        var gearBtn = null;
+        if (read && read.manage === true) {
+          var GEAR = 26, GEAR_GLYPH_PX = 18;
+          gearBtn = new lively.morphic.Text(lively.rect(cw - PAD - GEAR + 4, yy - 5, GEAR, GEAR));
+          gearBtn.textString = "settings";
+          gearBtn.applyStyle({ fontFamily: "'Material Symbols Rounded'", fontSize: GEAR_GLYPH_PX * 0.75, textColor: Color.rgb(90, 90, 90), fill: Color.rgba(255, 255, 255, 0.92),
+            borderRadius: GEAR / 2, borderWidth: 1, borderColor: Color.rgb(224, 224, 224), align: "center", padding: lively.Rectangle.inset(0, Math.round((GEAR - GEAR_GLYPH_PX) / 2), 0, 0),
+            allowInput: false, selectable: false, clipMode: "hidden", whiteSpaceHandling: "pre", handStyle: "pointer" });
+          noDrag(gearBtn);
+          gearBtn._isClusterSettingsGear = true;      // the card's own press looks for this
+          gearBtn.toolTip = "Cluster settings";
+          gearBtn.onMouseOver = function () { gearBtn.applyStyle({ fill: Color.rgb(238, 238, 238) }); };
+          gearBtn.onMouseOut = function () { gearBtn.applyStyle({ fill: Color.rgba(255, 255, 255, 0.92) }); };
+          // Opens on a release only when the press began on the gear too: a window pressed away above the gear (its Cancel button can sit there) would otherwise be opened again
+          // by the release that lands on the gear once the window is gone.
+          gearBtn.onMouseDown = function (evt) { gearBtn._pressed = true; evt.stop(); return true; };
+          gearBtn.onMouseUp = function (evt) {
+            var was = gearBtn._pressed === true;
+            gearBtn._pressed = false;
+            if (was) self._openClusterSettings(e);
+            evt.stop();
+            return true;
+          };
+          card.addMorph(gearBtn);
+          gearBtn.renderContext().shapeNode.setAttribute("data-cluster-gear", e.name);
+        }
         yy += 20;
         var h = yy + PAD - 4;
         card.setExtent(lively.pt(w, h));
@@ -2765,7 +2819,12 @@ module("lively.identity.ConstellationLounge")
         node.style.cursor = "pointer";
         node.addEventListener("mouseenter", function () { node.style.boxShadow = "0 2px 10px rgba(232, 73, 126, 0.28)"; });
         node.addEventListener("mouseleave", function () { node.style.boxShadow = ""; });
-        card.onMouseDown = function () { self._openClusterDetail(e); };
+        // Mouse dispatch is capture-first (an ancestor before a nested child): a press squarely on the gear must not also open the page, so the card lets it through
+        card.onMouseDown = function (evt) {
+          if (gearBtn && gearBtn.bounds().containsPoint(card.localize(evt.getPosition()))) return;
+          self._openClusterDetail(e);
+        };
+        if (gearBtn) node.setAttribute("data-cluster-manage", "1");
         return { card: card, h: h };
       },
 
