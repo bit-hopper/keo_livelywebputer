@@ -245,12 +245,14 @@ module("lively.identity.MenuBarEntry")
         var right = panel ? panel.getPosition().x + panel.getExtent().x : vb.right() - 12;
         var base = keys ? keys.getPosition().y : (panel ? panel.getPosition().y : vb.bottom() - 12);
         box.setPosition(lively.pt(right - W, base - H - 8));
+        if (this._placeLeftToast) this._placeLeftToast();
       },
 
       hideCallToast: function () {
         var t = this._callToast;
         this._callToast = null;
         if (t && t.owner) t.remove();
+        if (this._placeLeftToast) this._placeLeftToast();
       },
 
       // what the shell says is going on: the first call it lists is shown, the box left alone while it is still the same call
@@ -283,6 +285,153 @@ module("lively.identity.MenuBarEntry")
         if (this._callsTimer) clearInterval(this._callsTimer);
         this._callsTimer = null;
         this.hideCallToast();
+      },
+    });
+
+    // PEOPLE WHO LEFT THE CONSTELLATION A PRIVATE CLUSTER BELONGS TO (a local identity that owns or administers the cluster), told the way calls are: a box above the call box
+    // (or the keys box, or the presence panel), with a green "Renew key" and a grey "Later". The shell reads the logs itself (localIdentity.cxLeft: at most every five minutes,
+    // never a DID or a key), so asking often costs nothing and nothing is asked of a host or the person. The box says how many left and where, and that they can still read the
+    // cluster until its key is made again; it STAYS until that is done or the person says "Later" (hidden for this session; a different set of people shows it again). "Renew
+    // key" ASKS the shell, which puts its own question in front of the person (who is taken off, who stays) and only after a "yes" takes them off the cluster's list and makes
+    // the key again. A refusal or a "No" is said in the box in the shell's words; a key that could not be made after the people were taken off is said there too, and the box
+    // then stays until it is closed.
+    Object.extend(lively.identity.MenuBarEntry, {
+      LEFT_POLL_MS: 30000,
+      _leftTimer: null,
+      _leftToast: null,
+
+      showLeftToast: function (c) {
+        var self = this, world = lively.morphic.World.current();
+        if (!world) return;
+        this.hideLeftToast();
+        var W = 340, H = 92, n = c.count, short = c.address.split("/c/")[1] || c.address;
+        var box = new lively.morphic.Box(lively.rect(0, 0, W, H));
+        box.name = "LeftToast";
+        box.isEpiMorph = true;
+        box._address = c.address;
+        box._leftId = c.id;
+        box.applyStyle({ fill: Color.rgb(255, 247, 230), borderRadius: 12, borderWidth: 1, borderColor: Color.rgb(238, 205, 140) });
+        box.draggingEnabled = false; box.droppingEnabled = false; box.grabbingEnabled = false;
+
+        var icon = new lively.morphic.Text(lively.rect(8, 32, 28, 28), "person_remove");
+        icon.applyStyle({ allowInput: false, selectable: false, clipMode: "hidden", fontFamily: "'Material Symbols Rounded'", fontSize: 15, align: "center",
+          whiteSpaceHandling: "pre", padding: lively.Rectangle.inset(0, 0, 0, 0), textColor: Color.rgb(176, 106, 0), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+        icon.eventsAreIgnored = true;
+        box.addMorph(icon);
+
+        var say = function (str, y, h, pt, rgb, bold, name) {
+          var t = new lively.morphic.Text(lively.rect(40, y, W - 40 - 104, h), str);
+          t.applyStyle({ allowInput: false, selectable: false, fontSize: pt, textColor: Color.rgb(rgb[0], rgb[1], rgb[2]),
+            fontWeight: bold ? "bold" : "normal", fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+          t.eventsAreIgnored = true;
+          t.name = name;
+          box.addMorph(t);
+          return t;
+        };
+        say((n === 1 ? "1 person left " : n + " people left ") + c.parent, 10, 36, 11, [30, 30, 30], true, "leftToastTitle");
+        say("They can still read " + short + " until its key is made again.", 48, 36, 10, [90, 90, 98], false, "leftToastText");
+
+        var button = function (label, y, name, green) {
+          var b = new lively.morphic.Button(lively.rect(W - 12 - 80, y, 80, 26), label);
+          var fill = green ? Color.rgb(0x2f, 0x9e, 0x5b) : Color.rgb(0x6b, 0x70, 0x80);
+          b.applyStyle({ fill: fill, borderColor: fill, borderRadius: 13, fontSize: 12, textColor: Color.white, borderWidth: 1 });
+          b.setAppearanceStylingMode(false);
+          b.setBorderStylingMode(false);
+          b.name = name;
+          box.addMorph(b);
+          var shape = b.label && b.label.renderContext().shapeNode;
+          if (shape) { shape.style.color = "#fff"; var kids = shape.querySelectorAll("*"); for (var i = 0; i < kids.length; i++) kids[i].style.color = "#fff"; }
+          return b;
+        };
+        var renew = button("Renew key", 14, "leftToastRenew", true), later = button("Later", 52, "leftToastLater", false);
+        renew.addScript(function doAction() {
+          var NS = lively.identity.MenuBarEntry, t = NS._leftToast;
+          if (!t || t._asking || !lively.identity.localIdentity) return;
+          var text = t.get("leftToastText");
+          t._asking = true;
+          text.textString = "Waiting for your answer.";
+          lively.identity.localIdentity.cxLeftRenew(t._address, function (err, r) {
+            t._asking = false;
+            if (NS._leftToast !== t) return;
+            if (err) { text.textString = err.message || String(err); return; }
+            if (r && r.problem) {
+              // the people are off the list but the key was not made: the box stays, saying so, until it is closed
+              t._pinned = true;
+              text.textString = r.problem;
+              var again = t.get("leftToastRenew"); if (again) again.setVisible(false);
+              return;
+            }
+            NS.hideLeftToast();
+            setTimeout(function () { NS.refreshLeft(); }, 3000);
+          });
+        });
+        lively.bindings.connect(renew, "fire", renew, "doAction");
+        later.addScript(function doAction() {
+          var NS = lively.identity.MenuBarEntry, t = NS._leftToast;
+          if (!t || !lively.identity.localIdentity) return;
+          var address = t._address, id = t._leftId;
+          if (!t._pinned) lively.identity.localIdentity.cxLeftDismiss(address, id, function () { NS.refreshLeft(); });
+          setTimeout(function () { if (NS._leftToast === t) NS.hideLeftToast(); }, 0);
+        });
+        lively.bindings.connect(later, "fire", later, "doAction");
+
+        world.addMorph(box);
+        box.enableFixedPositioning();
+        this._leftToast = box;
+        this._placeLeftToast();
+      },
+
+      // Above the call box when there is one, else above the keys box, else above the presence panel, right edges together; with no panel, the lower right corner.
+      _placeLeftToast: function () {
+        var box = this._leftToast, world = lively.morphic.World.current();
+        if (!box || !world || !box.owner) return;
+        var W = box.getExtent().x, H = box.getExtent().y;
+        var P = lively.identity.AmbientPresencePanel, panel = P && P._panel && P._panel.world() ? P._panel : null, vb = world.visibleBounds();
+        var call = this._callToast && this._callToast.owner ? this._callToast : null, keys = this._keysToast && this._keysToast.owner ? this._keysToast : null;
+        var right = panel ? panel.getPosition().x + panel.getExtent().x : vb.right() - 12;
+        var base = call ? call.getPosition().y : keys ? keys.getPosition().y : (panel ? panel.getPosition().y : vb.bottom() - 12);
+        box.setPosition(lively.pt(right - W, base - H - 8));
+      },
+
+      hideLeftToast: function () {
+        var t = this._leftToast;
+        this._leftToast = null;
+        if (t && t.owner) t.remove();
+      },
+
+      // what the shell says: the first cluster it lists is shown, the box left alone while it is still the same set of people (and while it is saying the key was not made)
+      setLeft: function (clusters) {
+        var first = clusters && clusters[0], t = this._leftToast;
+        if (t && t._pinned) return;
+        if (!first) { this.hideLeftToast(); return; }
+        if (t && t._address === first.address && t._leftId === first.id) return;
+        this.showLeftToast(first);
+      },
+
+      refreshLeft: function () {
+        var self = this, did = lively.identity && lively.identity.did;
+        var user = did && did.isLoggedIn() && did.currentUser();
+        if (!user || !user.local || !lively.identity.localIdentity || !lively.identity.localIdentity.isAvailable() || !lively.identity.localIdentity.cxLeft) return;
+        lively.identity.localIdentity.cxLeft(function (err, r) {
+          // a sign-out while the question was out must not bring the box back; a read that fails keeps what is shown
+          if (err || !r || !did.isLoggedIn()) return;
+          self.setLeft(r.clusters);
+        });
+      },
+
+      startLeft: function () {
+        var self = this;
+        if (this._leftTimer) return;
+        this._leftTimer = setInterval(function () { if (!document.hidden) self.refreshLeft(); }, this.LEFT_POLL_MS);
+        this.refreshLeft();
+        // the first answer starts the shell's reading, so a second one a little later has something to show
+        setTimeout(function () { self.refreshLeft(); }, 20000);
+      },
+
+      stopLeft: function () {
+        if (this._leftTimer) clearInterval(this._leftTimer);
+        this._leftTimer = null;
+        this.hideLeftToast();
       },
     });
 
@@ -743,6 +892,8 @@ module("lively.identity.MenuBarEntry")
           else lively.identity.MenuBarEntry.stopWaitingKeys();
           if (loggedIn && user.local) lively.identity.MenuBarEntry.startCalls();
           else lively.identity.MenuBarEntry.stopCalls();
+          if (loggedIn && user.local) lively.identity.MenuBarEntry.startLeft();
+          else lively.identity.MenuBarEntry.stopLeft();
         },
 
         // A small red dot on the entry's top-right corner while there are

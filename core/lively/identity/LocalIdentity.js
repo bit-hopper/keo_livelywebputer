@@ -474,6 +474,15 @@ module("lively.identity.LocalIdentity")
       // cxCallsDismiss(address, id) hides one call for this session -> { dismissed }. Joining is cxCall(address) and the person's own click in the shell's panel.
       cxCalls: function cxCalls(thenDo) { this._run("cx.calls", {}, 30000, thenDo); },
       cxCallsDismiss: function cxCallsDismiss(address, id, thenDo) { this._run("cx.calls.dismiss", { address: address, id: id }, 30000, thenDo); },
+      // People who left the constellation a PRIVATE CLUSTER belongs to and are still on the cluster's list (and so still hold its key), for an owner or an admin of the cluster.
+      // cxLeft() reads what the shell knows and asks no host and no passkey (the shell reads the hosts itself, at most every five minutes): { clusters: [{ address, id, count,
+      // parent, more }], checkedAt } where `count` is the people the person may take off, `parent` the name of the constellation they left and `more` the ones only the cluster's
+      // owner may take off. Never a DID or a key. cxLeftDismiss(address, id) hides that set of people for this session -> { dismissed }. cxLeftRenew(address) puts the shell's
+      // question to the person and, after a "yes", takes them off the cluster's list and makes the cluster's key again -> { address, removed, keyed, problem }; a refusal or a
+      // "No" is an error whose message is a sentence. The ceremony's timeout applies.
+      cxLeft: function cxLeft(thenDo) { this._run("cx.left", {}, 30000, thenDo); },
+      cxLeftDismiss: function cxLeftDismiss(address, id, thenDo) { this._run("cx.left.dismiss", { address: address, id: id }, 30000, thenDo); },
+      cxLeftRenew: function cxLeftRenew(address, thenDo) { this._run("cx.left.renew", { address: address }, 180000, thenDo); },
       // Writing a postcard into a private constellation on the person's list (shell/keo-cxwrite.js post). The card is { v: 1, kind: "postcard", title, doc }
       // (plus replyTo: { id } for a reply). The shell checks it, puts a question to the person (drawn by the shell), and only after
       // a "yes" seals it under the group key held on this device and sends it, so the ceremony's timeout applies. A refusal or a "No" comes back as an error
