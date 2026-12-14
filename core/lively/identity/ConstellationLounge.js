@@ -257,6 +257,7 @@ module("lively.identity.ConstellationLounge")
     // The Clusters panel of a lounge read on this device: cards share the panel's width between them (at least CLUSTER_CARD_MIN_W, at most CLUSTER_CARD_MAX_W each), and
     // the title and line of only the first CLUSTER_LOOKS_MAX clusters are read for the cards (each is a read of that cluster's own log); a page shows the rest when opened.
     var CLUSTER_CARD_MIN_W = 240, CLUSTER_CARD_MAX_W = 340, CLUSTER_LOOKS_MAX = 12;
+    var CLUSTER_BUTTON_GREEN = Color.rgb(47, 158, 91);   // #2f9e5b, the keo-wide primary button green (the Join buttons paint the same value as a css string)
 
     // Plain Box/Text/Image morphs default to draggable/droppable/grabbable.
     // Events.js's drag-start check is `targetMorph.draggingEnabled ||
@@ -365,7 +366,9 @@ module("lively.identity.ConstellationLounge")
         this._joinNote = "";       // the shell's sentence about the last Join that did not happen
         // The Clusters panel of a constellation read on this device (_loadLocalRooms): what the host listed, the settings and look read from each cluster's own log, and the
         // cluster whose details are open. `signed` is whether the person asked the host for the private clusters they may see too (that asks the shell's question).
-        this._localRooms = { state: "idle", entries: [], next: null, signed: false, busy: false, note: "", looks: {}, detail: null };
+        // `make` is the "New cluster" form while it is open (null otherwise): what has been typed and chosen, whether the shell's question is open (busy) and the shell's sentence about a
+        // refusal. `madeNote` is the line shown above the grid after a cluster was made.
+        this._localRooms = { state: "idle", entries: [], next: null, signed: false, busy: false, note: "", looks: {}, detail: null, madeNote: "", madeWarn: false };
         this._clustersTimer = null;
       },
     },
@@ -1583,7 +1586,7 @@ module("lively.identity.ConstellationLounge")
         var label = lively.morphic.Text.makeLabel("Clusters", {
           fontSize: 13, fontWeight: "700", textColor: Color.rgb(255, 255, 255),
         });
-        label.setExtent(lively.pt(140, 18));
+        label.setExtent(lively.pt(140, 26));
         label.applyStyle({ borderWidth: 0 });
         noDrag(label);
         label.eventsAreIgnored = true;
@@ -1601,7 +1604,7 @@ module("lively.identity.ConstellationLounge")
         if (!label) return;
         var H = CLUSTERS_TITLE_PILL_H, ICON_BOX = CLUSTERS_TITLE_ICON_BOX;
         var PAD = CLUSTERS_TITLE_PAD, GAP = CLUSTERS_TITLE_GAP;
-        var LINE_H = 18, TEXT_PAD = 4;
+        var LINE_H = 26, TEXT_PAD = 4;      // the bold 13 pt label needs a line box of 25 px: a shorter one (it was 18) cut off its bottom
         var labelX = PAD + ICON_BOX + GAP;
         var labelW = this._realTextWidth(label);
         var boxW = Math.ceil(labelX + labelW + PAD);
@@ -2438,6 +2441,7 @@ module("lively.identity.ConstellationLounge")
       _openClusterDetail: function (entry) {
         var self = this, st = this._localRooms, shown = { entry: entry, state: "loading", room: null, error: "", member: null, joining: false, joinNote: "", calling: false, callNote: "" };
         st.detail = shown;
+        st.madeNote = "";
         this._spacesBox.renderContext().shapeNode.scrollTop = 0;
         this._renderLocalClusters();
         lively.identity.localIdentity.cxRoom(entry.address, function (err, r) {
@@ -2493,6 +2497,48 @@ module("lively.identity.ConstellationLounge")
         this._renderLocalClusters();
       },
 
+      // "← All clusters", top left of the details page and of the form.
+      _clusterBackLink: function (box, PAD, onClick) {
+        var back = new lively.morphic.Text(lively.rect(PAD - 4, 12, 150, 26), "← All clusters");
+        back.applyStyle({ allowInput: false, selectable: false, fontSize: 10.5, fontWeight: "bold", textColor: Color.rgb(60, 60, 66), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0, handStyle: "pointer" });
+        noDrag(back);
+        back.onMouseDown = function () { onClick(); };
+        box.addMorph(back);
+        back.renderContext().shapeNode.setAttribute("data-cluster-back", "1");
+        return back;
+      },
+
+      // ─── making a cluster ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+      // The "New cluster" button opens a window of its own (ClusterMakeDialog: LocalIdentity cxMakeRoom, the shell's cx.makeroom). It asks the person nothing of its own: the
+      // shell's question is part of the act. When the cluster was made the window is closed and calls back here.
+
+      _openClusterMake: function () {
+        var self = this, sp = this._space || {};
+        this._localRooms.madeNote = "";
+        this._renderLocalClusters();      // the line about the last cluster made goes when the next one is begun
+        lively.require("lively.identity.ClusterMakeDialog").toRun(function () {
+          lively.identity.ClusterMakeDialog.open({ address: self._address, parentName: "c/" + self._name, parentPrivate: sp.isPrivate === true,
+            onMade: function (r) { self._clusterMade(r); } });
+        });
+      },
+
+      // The cluster was made. A private cluster whose first key failed exists all the same: the shell's sentence says so and what to do.
+      _clusterMade: function (r) {
+        var self = this, st = this._localRooms;
+        var m = /\/c\/([^/]+)$/.exec(r.address || ""), made = "Made " + (m ? m[1] : "the cluster") + ".";
+        st.madeWarn = !!r.problem;
+        st.madeNote = r.problem ? (r.sealed && r.keyed === false ? r.problem : made + " " + r.problem) : made;
+        if (!this._spacesBox || !this._spacesBox.world()) return;      // the lounge was left while the window was open
+        this._spacesBox.renderContext().shapeNode.scrollTop = 0;
+        this._renderLocalClusters();
+        // The list is read again so the new cluster is in it: a private one is not in the plain list, so it is asked for as oneself (the host's certificate is held by now).
+        var tries = 0;
+        (function reload() {
+          if (st.busy && tries++ < 40) return void setTimeout(reload, 250);
+          self._loadLocalRooms(r.sealed ? true : st.signed, null);
+        })();
+      },
+
       // Width of a short label in the page font, measured on a canvas (reading a span's width in the same turn it was added can return 0: kernel CLAUDE.md).
       _clusterTextWidth: function (str, px, bold) {
         var ctx = document.createElement("canvas").getContext("2d");
@@ -2522,28 +2568,36 @@ module("lively.identity.ConstellationLounge")
 
       // A quiet button (white, an inset grey ring): the green is for what the person came to do, and the panel's title pill is already green. `onClick` runs on a press.
       // -> the box, w wide; the caller places it.
-      _buildClusterButton: function (text, onClick) {
+      // `primary` makes it the green one with white text (the thing the person came to do on a screen: the form's Make, the header's New cluster).
+      _buildClusterButton: function (text, onClick, primary) {
         var H = NEW_ROOM_BTN_H, W = Math.ceil(this._clusterTextWidth(text, 12.5 * 4 / 3, true)) + 30;
         var box = noDrag(new lively.morphic.Box(lively.rect(0, 0, W, H)));
-        box.setFill(Color.white);
+        box.setFill(primary ? CLUSTER_BUTTON_GREEN : Color.white);
         box.applyStyle({ borderWidth: 0, borderRadius: H / 2 });
         var label = new lively.morphic.Text(lively.rect(0, 4, W, 20), text);
-        label.applyStyle({ allowInput: false, selectable: false, fontSize: 12.5 * 0.75, fontWeight: "bold", align: "center", textColor: Color.rgb(60, 60, 66),
+        label.applyStyle({ allowInput: false, selectable: false, fontSize: 12.5 * 0.75, fontWeight: "bold", align: "center", textColor: primary ? Color.rgb(255, 255, 255) : Color.rgb(60, 60, 66),
           fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
         label.eventsAreIgnored = true;
         noDrag(label);
         box.addMorph(label);
         box.onMouseDown = function () { onClick(); };
         box._clusterLabel = label;
+        box._clusterPrimary = !!primary;
         return box;
       },
 
       // The ring and the pointer go on the real node after the box is in its owner (a border from the model comes out short at a fractional pixel ratio and one written
-      // before addMorph is lost: kernel CLAUDE.md), as an inset shadow so the size stays what was asked.
+      // before addMorph is lost: kernel CLAUDE.md), as an inset shadow so the size stays what was asked. The green one has no ring and goes darker under the pointer.
       _finishClusterButton: function (box) {
         var node = box.renderContext().shapeNode;
-        node.style.boxShadow = "inset 0 0 0 1.5px #c9ccd1";
         node.style.cursor = "pointer";
+        if (box._clusterPrimary) {
+          node.style.background = "#2f9e5b";
+          node.addEventListener("mouseenter", function () { node.style.background = "#278a4d"; });
+          node.addEventListener("mouseleave", function () { node.style.background = "#2f9e5b"; });
+          return;
+        }
+        node.style.boxShadow = "inset 0 0 0 1.5px #c9ccd1";
         node.addEventListener("mouseenter", function () { node.style.background = "#f3f4f6"; });
         node.addEventListener("mouseleave", function () { node.style.background = "#fff"; });
       },
@@ -2563,20 +2617,42 @@ module("lively.identity.ConstellationLounge")
         this._fitClustersTitlePill(pill);
         var pillW = pill.getExtent().x;
 
+        // The buttons of the header go beside the title pill where they fit and on the rows below where they do not (a narrow panel), each row filled from the left.
+        // `rows[i].x` is where the next button of that row may start; the private-clusters button keeps the right edge of the first row when it fits there.
+        var rows = [{ y: 12, x: PAD + pillW + 12 }, { y: 46, x: PAD }, { y: 46 + NEW_ROOM_BTN_H + 10, x: PAD }], lastRow = 0;
+        function placeHeaderButton(btn, rightEdge) {
+          var bw = btn.getExtent().x;
+          for (var ri = 0; ri < rows.length; ri++) {
+            var x = rightEdge && ri === 0 ? Math.max(rows[ri].x, w - PAD - bw) : rows[ri].x;
+            if (x + bw + PAD <= w || ri === rows.length - 1) {
+              btn.setPosition(lively.pt(x, rows[ri].y));
+              box.addMorph(btn);
+              self._finishClusterButton(btn);
+              rows[ri].x = x + bw + 12;
+              lastRow = Math.max(lastRow, ri);
+              return;
+            }
+          }
+        }
+        // New cluster: offered to an owner or an admin of a constellation that is not itself a cluster (the shell says which; it refuses anybody else in words whatever is drawn).
+        var sp = this._space;
+        if (sp && sp.manage === true && sp.room !== true) {
+          var newBtn = this._buildClusterButton("New cluster", function () { self._openClusterMake(); }, true);
+          placeHeaderButton(newBtn, false);
+          newBtn.renderContext().shapeNode.setAttribute("data-cluster-new", "1");
+        }
+
         // The one thing the person can ask for: the private clusters they may see too. Gone once asked (the list then says so).
-        var y = 46;
         if (!st.signed) {
           // the short wording when the long one would not fit the panel's width
           var fullAsk = "Show my private clusters", fits = Math.ceil(this._clusterTextWidth(fullAsk, 12.5 * 4 / 3, true)) + 30 <= w - PAD * 2;
           var ask = this._buildClusterButton(st.busy && st.asked ? "Asking…" : fits ? fullAsk : "Private clusters", function () { if (!st.busy) self._loadLocalRooms(true, null); });
-          var bw = ask.getExtent().x, narrow = PAD + pillW + 12 + bw + PAD > w;
-          ask.setPosition(lively.pt(narrow ? PAD : w - PAD - bw, narrow ? 46 : 12));
-          box.addMorph(ask);
-          this._finishClusterButton(ask);
-          if (narrow) y = 46 + NEW_ROOM_BTN_H + 10;
+          placeHeaderButton(ask, true);
         }
+        var y = lastRow === 0 ? 46 : rows[lastRow].y + NEW_ROOM_BTN_H + 10;
         var ink = Color.rgb(110, 110, 118), warn = Color.rgb(150, 95, 10);
         if (st.note) y = this._clusterText(box, st.note, PAD, y, w - PAD * 2, { color: warn, gap: 10 });
+        if (st.madeNote) y = this._clusterText(box, st.madeNote, PAD, y, w - PAD * 2, { color: st.madeWarn ? warn : Color.rgb(30, 110, 60), bold: !st.madeWarn, gap: 10 });
 
         if (st.state === "loading" || st.state === "idle") return void this._clusterText(box, "Looking for clusters…", PAD, y, w - PAD * 2, { color: Color.gray });
         if (st.state === "error") {
@@ -2698,12 +2774,7 @@ module("lively.identity.ConstellationLounge")
         var self = this, d = this._localRooms.detail, r = d.room;
         // the host's latest list entry for it (its people count changes when somebody joins), else the one that was pressed
         var e = this._localRooms.entries.filter(function (x) { return x.address === d.entry.address; })[0] || d.entry;
-        var back = new lively.morphic.Text(lively.rect(PAD - 4, 12, 150, 26), "← All clusters");
-        back.applyStyle({ allowInput: false, selectable: false, fontSize: 10.5, fontWeight: "bold", textColor: Color.rgb(60, 60, 66), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0, handStyle: "pointer" });
-        noDrag(back);
-        back.onMouseDown = function () { self._closeClusterDetail(); };
-        box.addMorph(back);
-        back.renderContext().shapeNode.setAttribute("data-cluster-back", "1");
+        this._clusterBackLink(box, PAD, function () { self._closeClusterDetail(); });
 
         var cardW = Math.min(560, w - PAD * 2), cw = cardW - 4, y = 48;
         var inkSoft = Color.rgb(110, 110, 118), dark = Color.rgb(30, 30, 30);

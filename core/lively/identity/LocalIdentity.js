@@ -448,6 +448,12 @@ module("lively.identity.LocalIdentity")
       //                        one room's settings and look, read from its own log; a private room's look is opened with the key this device holds ("wait" when it holds none)
       cxRooms: function cxRooms(address, o, thenDo) { o = o || {}; this._run("cx.rooms", { address: address, mine: o.mine === true, after: o.after, limit: o.limit }, o.mine === true ? CEREMONY_TIMEOUT_MS : 60000, thenDo); },
       cxRoom: function cxRoom(address, thenDo) { this._run("cx.room", { address: address }, 90000, thenDo); },
+      // Making a room ("cluster") in a constellation the person owns or administers (a question from the shell, then at most one passkey: the ceremony's timeout).
+      //   cxMakeRoom({ parent, name, join: "open" | "invite", sealed, history, voice, video, ephemeral }) -> { address, parent, sealed, keyed, problem }
+      //                        `parent` is the constellation's address as the lounge holds it. Every refusal the shell can see (a name that is not a name, a name the host holds,
+      //                        a parent that is itself a room, not an owner or an admin, no name on any host) comes back in words with nothing asked. `keyed` is false for a private
+      //                        room that was made but whose first key was not; `problem` says why.
+      cxMakeRoom: function cxMakeRoom(args, thenDo) { this._run("cx.makeroom", args || {}, CEREMONY_TIMEOUT_MS, thenDo); },
       // A call in a private constellation or room (shell/keo-cxcall.js, sound only). cxCall(address) only ASKS: the shell refuses in words what cannot be done (the answer is then an
       // error carrying its sentence) and otherwise puts its own panel in front of the person, who must click Join there before anything is captured; the answer is { address, state:
       // "asking" }. The world is never given a stream, a key or a ticket. cxCallState() reads { state: "asking" | "joining" | "active" | "ended", mic, people, names } or null;
