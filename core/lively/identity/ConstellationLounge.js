@@ -160,6 +160,10 @@ module("lively.identity.ConstellationLounge")
     var BOTTOM_MARGIN = 20;    // space left below the comment thread before the viewport's bottom edge
     var TOP = 56;              // top margin below the menu bar
     var SEARCH_W = 490, SEARCH_H = 45;
+    // The most postcards a search on this device reads (the shell gives fifty at a time): the map's ceiling too. A constellation with more is searched in its newest.
+    var LOCAL_SEARCH_MAX = 500;
+    // Room kept at the right end of the search box, while a search on this device is on, for "N of M" and the close glyph (see _searchFieldRect).
+    var SEARCH_COUNT_W = 70, SEARCH_CLEAR_D = 26, SEARCH_STATUS_W = SEARCH_COUNT_W + SEARCH_CLEAR_D + 4;
     var NAV_H = 40;
     var ROW_GAP = 16;
     // Prev/next-turn cluster below the reel card: two circular icon buttons
@@ -385,7 +389,7 @@ module("lively.identity.ConstellationLounge")
       // opened before it is joined). opts: { address }, as the Constellations window lists it.
       // There is no page from a host to start from, so the panel is made from what the address says and from what the shell says with the first feed (_applySpace);
       // the feed, a card and its replies come from the shell (LocalIdentity cxFeed, cxCard, cxReplies). Writing is offered to a member only (a "+ Postcard" and plain-text
-      // replies, through cx.post); no rooms, events, member list, presence, search or sorting yet.
+      // replies, through cx.post); search and the Reel / Scroll toggle work on the posts this device has opened; no events, member list, presence or sorting yet.
       openLocal: function (opts) {
         var address = String((opts && opts.address) || "");
         var m = /^(.*)\/c\/([^/]+)$/.exec(address);
@@ -615,7 +619,8 @@ module("lively.identity.ConstellationLounge")
         // search box now (toggle immediately right of sort-by), so the
         // reserved-space math below has to account for both widths plus
         // their gaps, not just SORT_W.
-        var LEFT_MENUS_W = SORT_W + VIEW_TOGGLE_GAP + VIEW_TOGGLE_W;
+        // Read on this device there is no sort-by (its orders are reaction counts, which are not kept here yet), so only the toggle is left of the search box.
+        var LEFT_MENUS_W = this._local ? VIEW_TOGGLE_W : SORT_W + VIEW_TOGGLE_GAP + VIEW_TOGGLE_W;
         var searchRowAvail = Math.max(0, membersX - GUTTER - (rightColX + GUTTER + LEFT_MENUS_W + GUTTER));
         var searchW = Math.max(SEARCH_MIN_W, Math.min(SEARCH_W, searchRowAvail));
         var minSearchX = rightColX + GUTTER + LEFT_MENUS_W;
@@ -649,16 +654,6 @@ module("lively.identity.ConstellationLounge")
         // label to protect from looking cramped against its neighbors.
         var createBtnFitsCircle = (createGapEnd - createGapStart) >= CREATE_BTN_CIRCLE_W + GUTTER;
         var createBtnCircleX = createGapStart + (createGapEnd - createGapStart - CREATE_BTN_CIRCLE_W) / 2;
-        if (this._local) {
-          // Read on this device the search row is hidden and its gap is not left (the search box is pushed against the members column), so the button
-          // takes the empty row itself: its left edge on the about panel's, the full pill if it fits before the members column, else the circle.
-          var localRoom = membersX - GUTTER - rightColX;
-          createBtnX = rightColX;
-          createBtnFits = localRoom >= createBtnW;
-          createBtnCircleX = rightColX;
-          createBtnFitsCircle = localRoom >= CREATE_BTN_CIRCLE_W;
-        }
-
         // Sort-by sits in the gap between the postcard's top-right corner
         // and the search box's left edge, same row; the Reel/Scroll view
         // toggle sits immediately to sort-by's right, both still left of
@@ -806,6 +801,14 @@ module("lively.identity.ConstellationLounge")
 
         this._searchBox = this._buildSearchField();
         $world.addMorph(this._searchBox);
+        // The browser's own focus outline is drawn square inside the round pink box: the box is the focus mark.
+        if (!document.getElementById("lounge-search-style")) {
+          var searchStyle = document.createElement("style");
+          searchStyle.id = "lounge-search-style";
+          searchStyle.textContent = ".lounge-search-field, .lounge-search-field * { outline: none !important; }";
+          document.head.appendChild(searchStyle);
+        }
+        this._searchField.renderContext().shapeNode.classList.add("lounge-search-field");
 
         this._viewToggleBox = this._buildViewToggle();
         $world.addMorph(this._viewToggleBox);
@@ -944,11 +947,11 @@ module("lively.identity.ConstellationLounge")
           this._navBox, this._threadContainer, this._spacesBox, this._membersBox,
         ].forEach(this._disableDragging, this);
 
-        // Read on this device there is nothing yet for these to act on: the shell lists a constellation's posts newest first and nothing else (no search of
-        // them, no ranked orders, no second layout). They stay built, so a later piece can turn each on, and are only hidden. "+ Postcard" is not among
-        // them: it writes through the shell (_mayPostcard), and _layout shows it when it fits.
+        // Read on this device the search and the Reel / Scroll toggle work on the posts this device has opened (see "search" and "scroll view"). Sort-by does not
+        // yet: its orders are reaction counts, which nothing keeps here. It stays built, so a later piece can turn it on, and is only hidden. "+ Postcard" is not
+        // among them: it writes through the shell (_mayPostcard), and _layout shows it when it fits.
         if (this._local) {
-          [this._searchBox, this._viewToggleBox, this._sortByBox].forEach(function (m) { if (m) m.setVisible(false); });
+          [this._sortByBox].forEach(function (m) { if (m) m.setVisible(false); });
         }
 
         this._layout();
@@ -1061,8 +1064,10 @@ module("lively.identity.ConstellationLounge")
       // of staying pinned at the box's build-time width. No Go button any
       // more, so the field runs all the way to the box's right edge minus
       // a flat 12px margin, instead of leaving room for the old button.
+      // A search on this device says how many postcards matched ("2 of 14") and offers a close glyph, both inside the box at its right, so the row does not
+      // move: the field gives that room up while they show (_searchStatusOn, see _updateSearchStatus).
       _searchFieldRect: function (boxW) {
-        return lively.rect(42, 6, boxW - 42 - 12, SEARCH_H - 12);
+        return lively.rect(42, 6, boxW - 42 - 12 - (this._searchStatusOn ? SEARCH_STATUS_W : 0), SEARCH_H - 12);
       },
 
       _buildSearchField: function () {
@@ -1134,6 +1139,7 @@ module("lively.identity.ConstellationLounge")
         var superKeyDown = field.onKeyDown;
         field.onKeyDown = function (evt) {
           if (evt.getKeyCode && evt.getKeyCode() === 13) {
+            self._updateSearchPlaceholder();   // an emptied box and Enter: the placeholder comes back (the key before may not have shown it yet)
             self.search(field.textString);
             evt.stop();
             return true;
@@ -1159,6 +1165,9 @@ module("lively.identity.ConstellationLounge")
         var fr = this._searchFieldRect(w);
         if (this._searchField) this._searchField.setExtent(fr.extent());
         if (this._searchPlaceholder) this._searchPlaceholder.setExtent(fr.extent());
+        function moveTo(m, x, y) { if (m && (m.getPosition().x !== x || m.getPosition().y !== y)) m.setPosition(lively.pt(x, y)); }
+        moveTo(this._searchCountLabel, w - 12 - SEARCH_CLEAR_D - SEARCH_COUNT_W, Math.round((SEARCH_H - 22) / 2) - 3);
+        moveTo(this._searchClearBtn, w - 12 - SEARCH_CLEAR_D, Math.round((SEARCH_H - SEARCH_CLEAR_D) / 2) - 3);
       },
 
       _updateSearchPlaceholder: function () {
@@ -1170,7 +1179,138 @@ module("lively.identity.ConstellationLounge")
       // just wired directly to this controller.
       search: function (queryString) {
         var q = (queryString || "").trim();
+        // Read on this device the shell has no search to ask: the postcards this device has opened are all read and the ones that hold every word are kept
+        // (_fetchFeedLocal). A query is cut to 200 characters, a bound only: nothing in the shell takes it.
+        if (this._local) {
+          this._feedQuery = q ? q.slice(0, 200) : null;
+          if (!q) this._searchInfo = null;
+          return this._fetchFeedLocal();
+        }
         this._fetchFeed(q || null);
+      },
+
+      // The close glyph, or a post made while a search is on: the box is emptied and every postcard comes back (in a post's case the new one first).
+      _clearSearch: function () {
+        if (this._searchField) this._searchField.textString = "";
+        this._updateSearchPlaceholder();
+        this._feedQuery = null;
+        this._searchInfo = null;
+        this._updateSearchStatus();
+      },
+
+      // Shows or hides the "N of M" and the close glyph from this._searchInfo ({ matches, total, more }, set by _fetchFeedLocal when a search was made). They are
+      // made the first time they are wanted, later than the box itself, and moved by _applySearchWidth on every layout.
+      _updateSearchStatus: function () {
+        var self = this, info = this._feedQuery ? this._searchInfo : null;
+        var on = !!info;
+        if (on && !this._searchCountLabel) {
+          var w = this._searchBox.getExtent().x;
+          var count = lively.morphic.Text.makeLabel("", {
+            fontSize: 8.5, textColor: Color.rgb(113, 113, 122), fixedWidth: true, fixedHeight: true,
+          });
+          count.setExtent(lively.pt(SEARCH_COUNT_W, 22));
+          count.applyStyle({ borderWidth: 0, align: "right" });
+          count.eventsAreIgnored = true;
+          this._searchBox.addMorph(count);
+          this._searchCountLabel = count;
+          // Built at 0,0 and placed only by _applySearchWidth's setPosition: a Text built at rect(x, y) is offset twice (CLAUDE.md, SearchPalette note).
+          var clear = new lively.morphic.Text(lively.rect(0, 0, SEARCH_CLEAR_D, SEARCH_CLEAR_D), "close");
+          clear.applyStyle({
+            fontFamily: "'Material Symbols Rounded'", fontSize: 18 * 0.75, textColor: Color.rgb(113, 113, 122), fill: null, borderWidth: 0, align: "center",
+            padding: lively.Rectangle.inset(0, Math.round((SEARCH_CLEAR_D - 18) / 2), 0, 0),
+            allowInput: false, selectable: false, clipMode: "hidden", whiteSpaceHandling: "pre", handStyle: "pointer",
+          });
+          clear.toolTip = "Clear the search";
+          clear.onMouseUp = function (evt) { self._clearSearch(); self._fetchFeedLocal(); evt.stop(); return true; };
+          this._searchBox.addMorph(clear);
+          this._searchClearBtn = clear;
+        }
+        this._searchStatusOn = on;
+        if (this._searchCountLabel) {
+          if (on) this._searchCountLabel.textString = info.matches + " of " + info.total + (info.more ? "+" : "");
+          this._searchCountLabel.setVisible(on);
+          this._searchClearBtn.setVisible(on);
+        }
+        this._applySearchWidth(this._searchBox.getExtent().x);
+      },
+
+      // The words of a search or of a card's text, folded for comparing: capitals and accents ignored. `map[i]` is where the i-th folded character began in the
+      // original, so a word found in the folded text can be marked in the original (a character that folds to several keeps them all, to one place).
+      _foldWithMap: function (s) {
+        var f = "", map = [];
+        for (var i = 0; i < s.length; i++) {
+          var piece = s.charAt(i).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+          for (var k = 0; k < piece.length; k++) { f += piece.charAt(k); map.push(i); }
+        }
+        return { f: f, map: map };
+      },
+
+      _searchWords: function (q) {
+        var words = this._foldWithMap(String(q || "")).f.split(/\s+/).filter(Boolean);
+        return words.filter(function (w, i) { return words.indexOf(w) === i; });
+      },
+
+      // The title and the words of a postcard envelope, as one string: every block ends where a space can be, so the last word of a paragraph and the first
+      // of the next are two words. Nothing else of the card is read (no link addresses, no picture names).
+      _searchTextOf: function (envelope) {
+        var parts = [];
+        var title = envelope && envelope.state && envelope.state.title;
+        if (typeof title === "string") parts.push(title, " ");
+        var payload = envelope && envelope.record && envelope.record.payload;
+        function walk(node, depth) {
+          if (!node || typeof node !== "object" || depth > 64) return;
+          if (typeof node.text === "string") parts.push(node.text);
+          if (Array.isArray(node.content)) {
+            node.content.forEach(function (c) { walk(c, depth + 1); });
+            parts.push(" ");
+          }
+        }
+        if (payload) walk(payload.doc, 0);
+        return parts.join("");
+      },
+
+      _matchesSearch: function (envelope, words) {
+        var f = this._foldWithMap(this._searchTextOf(envelope)).f;
+        return words.every(function (w) { return f.indexOf(w) !== -1; });
+      },
+
+      // Marks the words of the search in the card drawn in `box` (the reel's card or a scroll row): the title and the card's own words. It may run more than once
+      // for a card (its content can be laid out after it is opened) and leaves a card that is already marked alone. A text node is split around each hit.
+      _markSearchHits: function (box) {
+        var words = this._searchWords(this._feedQuery);
+        var root = box && box.renderContext && box.renderContext().shapeNode;
+        if (!words.length || !root) return;
+        var self = this;
+        Array.prototype.forEach.call(root.querySelectorAll(".lively-postcard-view-title, .lively-postcard-view-content"), function (target) {
+          if (target.querySelector("mark.lounge-hit")) return;
+          var texts = [], walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, null);
+          while (walker.nextNode()) texts.push(walker.currentNode);
+          texts.forEach(function (tn) {
+            var s = tn.nodeValue, fm = self._foldWithMap(s), ranges = [];
+            words.forEach(function (w) {
+              for (var at = fm.f.indexOf(w); at !== -1; at = fm.f.indexOf(w, at + w.length)) ranges.push([fm.map[at], fm.map[at + w.length - 1] + 1]);
+            });
+            if (!ranges.length) return;
+            ranges.sort(function (a, b) { return a[0] - b[0]; });
+            var merged = [];
+            ranges.forEach(function (r) {
+              var last = merged[merged.length - 1];
+              if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]); else merged.push([r[0], r[1]]);
+            });
+            var frag = document.createDocumentFragment(), pos = 0;
+            merged.forEach(function (r) {
+              if (r[0] > pos) frag.appendChild(document.createTextNode(s.slice(pos, r[0])));
+              var mark = document.createElement("mark");
+              mark.className = "lounge-hit";
+              mark.style.cssText = "background:rgb(252,217,229);color:inherit;border-radius:3px;padding:0 1px;";
+              mark.textContent = s.slice(r[0], r[1]);
+              frag.appendChild(mark);
+              pos = r[1];
+            });
+            if (pos < s.length) frag.appendChild(document.createTextNode(s.slice(pos)));
+            tn.parentNode.replaceChild(frag, tn);
+          });
+        });
       },
     },
 
@@ -1471,7 +1611,8 @@ module("lively.identity.ConstellationLounge")
         var self = this;
         lively.require("lively.identity.PostCardEditor").toRun(function () {
           lively.identity.PostCardEditor.newLocalCard(self._address, {
-            onPosted: function () { self._fetchFeedLocal(); },
+            // A search that is on is ended, so that the new card, which may not hold the words, is the one shown first.
+            onPosted: function () { self._clearSearch(); self._fetchFeedLocal(); },
           });
         });
       },
@@ -4257,22 +4398,52 @@ module("lively.identity.ConstellationLounge")
         });
       },
 
+      // With a search on (this._feedQuery) every page of the feed is read first, up to LOCAL_SEARCH_MAX postcards (the shell has no search to ask), and the ones
+      // that hold every word of it, in the title or the words, are kept in the feed's order. _searchInfo says how many matched of how many were read ("more": the
+      // bound was reached and the constellation holds still more, which are not searched). Comments are not searched. A postcard waiting for a key is not read
+      // here, so it is not searched either; the shell's note about it stays.
       _fetchFeedLocal: function () {
-        var self = this;
-        lively.identity.localIdentity.cxFeed(this._address, {}, function (err, data) {
-          if (err) return self._showLocalFeedProblem(err.message || String(err));
-          self._feedCards = self._takeLocalRows(data.postcards);
-          self._feedCursor = data.cursor || null;
+        var self = this, q = this._feedQuery || null;
+        var token = this._localFeedToken = (this._localFeedToken || 0) + 1;
+        function finish(data, rows, cursor, info) {
+          if (token !== self._localFeedToken) return;   // a newer read (another search, a post) took over while this one was paging
+          self._feedCards = rows;
+          self._feedCursor = cursor;
+          self._localProblem = null;
           self._localNote = data.text || "";
+          self._searchInfo = info;
           self._applySpace(data.space);
+          self._updateSearchStatus();
           self._activeIndex = self._feedCards.length ? 0 : -1;
           self._renderQuickInfo();
+          self._resetScrollList();
           if (self._feedCards.length) self._showActiveCard();
+          else if (info) self._showLocalFeedProblem("No postcards match “" + q + "”.\nOnly the title and words of the postcards this device has opened are searched; comments are not.");
           else self._showLocalFeedProblem(data.text || "No postcards in this constellation yet.");
+        }
+        lively.identity.localIdentity.cxFeed(this._address, {}, function (err, data) {
+          if (token !== self._localFeedToken) return;
+          if (err) return self._showLocalFeedProblem(err.message || String(err));
+          var rows = self._takeLocalRows(data.postcards), cursor = data.cursor || null;
+          if (!q) return finish(data, rows, cursor, null);
+          var words = self._searchWords(q);
+          (function more() {
+            if (cursor && rows.length < LOCAL_SEARCH_MAX) {
+              return lively.identity.localIdentity.cxFeed(self._address, { cursor: cursor, limit: 50 }, function (err2, page) {
+                if (token !== self._localFeedToken) return;
+                if (err2) return self._showLocalFeedProblem(err2.message || String(err2));
+                rows = rows.concat(self._takeLocalRows(page.postcards));
+                cursor = page.cursor || null;
+                more();
+              });
+            }
+            var hits = rows.filter(function (r) { return self._matchesSearch(self._envelopes[r.objId], words); });
+            finish(data, hits, null, { matches: hits.length, total: rows.length, more: !!cursor });
+          })();
         });
       },
 
-      // An empty reel or a feed that could not be read says why in the card's place, in the shell's own words.
+      // An empty reel or a feed that could not be read says why in the card's place, in the shell's own words (and in the list's, in the Scroll view).
       _showLocalFeedProblem: function (text) {
         var box = this._frontCardBox;
         (box.submorphs || []).slice().forEach(function (m) { m.remove(); });
@@ -4282,6 +4453,27 @@ module("lively.identity.ConstellationLounge")
         t.applyStyle({ allowInput: false, selectable: false, fontSize: 11, textColor: Color.rgb(110, 110, 118), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
         t.eventsAreIgnored = true;
         box.addMorph(t);
+        this._localProblem = String(text);   // the Scroll view says it too when it is opened (see _switchViewMode)
+        if (this._scrollProblemLabel) { this._scrollProblemLabel.remove(); this._scrollProblemLabel = null; }
+        if (this._scrollListBox) {
+          var lext = this._scrollListBox.getExtent();
+          var lt = new lively.morphic.Text(lively.rect(MINI_ROW_PAD_X + 12, MINI_ROW_PAD_TOP + 12, Math.max(120, lext.x - 48), 120), String(text));
+          lt.applyStyle({ allowInput: false, selectable: false, fontSize: 11, textColor: Color.rgb(110, 110, 118), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+          lt.eventsAreIgnored = true;
+          this._scrollListBox.addMorph(lt);
+          this._scrollProblemLabel = lt;
+        }
+      },
+
+      // The Scroll view's rows are made again from the feed (a new search, a post): the old ones, and the one comment box open among them, go. Nothing to do
+      // while the Scroll view has never been opened.
+      _resetScrollList: function () {
+        if (!this._scrollListBox) return;
+        (this._scrollListBox.submorphs || []).slice().forEach(function (m) { m.remove(); });
+        this._scrollProblemLabel = null;
+        this._scrollRows = {};
+        this._scrollExpandedObjId = null;
+        if (this._viewMode === "scroll") this._renderScrollList();
       },
 
       _fetchFeed: function (q) {
@@ -4587,9 +4779,12 @@ module("lively.identity.ConstellationLounge")
             // open(), so re-measure a couple of times — for the Reel's one
             // singleton card, or (box._scrollRow, tagged by
             // _renderScrollList) a Scroll-view row.
-            [60, 500, 1800].forEach(function (ms) {
+            // The words of a search on this device are marked in the card at the same moments (the content may not be there yet at the first).
+            [0, 60, 500, 1800].forEach(function (ms) {
               setTimeout(function () {
                 if (box._cardRenderToken !== token) return;
+                if (self._local && self._feedQuery) self._markSearchHits(box);
+                if (ms === 0) return;
                 if (box === self._frontCardBox) self._fitCardToContent();
                 else if (box._scrollRow) self._fitScrollRowToContent(box._scrollRow);
               }, ms);
@@ -4809,6 +5004,7 @@ module("lively.identity.ConstellationLounge")
           this._scrollListBox.setVisible(true);
           this._layout();
           this._renderScrollList();
+          if (this._local && !this._feedCards.length && this._localProblem) this._showLocalFeedProblem(this._localProblem);
         } else if (this._scrollListBox) {
           this._scrollListBox.setVisible(false);
         }
@@ -4853,9 +5049,11 @@ module("lively.identity.ConstellationLounge")
           rowBox.applyStyle({ fill: null, borderWidth: 0, clipMode: "visible" });
           self._disableDragging(rowBox);
           self._scrollListBox.addMorph(rowBox);
+          // Read on this device the feed already says how many replies each post has, so no row asks the shell again.
+          var knownCount = self._local ? (card.replies || 0) : 0;
           var row = self._scrollRows[card.objId] = {
             box: rowBox, objId: card.objId, cardH: CARD_H, expanded: false,
-            threadWrap: null, threadH: 0, miniThread: null, commentCount: 0,
+            threadWrap: null, threadH: 0, miniThread: null, commentCount: knownCount,
           };
           rowBox._scrollRow = row;
           // extraOpts is passed BY REFERENCE into _renderCardInto, which
@@ -4871,10 +5069,11 @@ module("lively.identity.ConstellationLounge")
           // time) would stay stuck at 0 forever once the view does open.
           var extraOpts = {
             showCommentChip: true,
-            commentCount: 0,
+            commentCount: knownCount,
             onToggleComments: self._onMiniCommentToggle.bind(self, card.objId),
           };
           self._renderCardInto(rowBox, card.objId, extraOpts);
+          if (self._local) return;
           self._fetchReplies(card.objId, function (err, replies) {
             var count = (!err && replies) ? replies.length : 0;
             row.commentCount = count;
@@ -4994,7 +5193,7 @@ module("lively.identity.ConstellationLounge")
         if (!row.miniThread) {
           row.miniThread = {
             replies: [], childrenCache: {}, expanded: {}, replyBoxOpenFor: null,
-            draftText: {}, bodyBoxCache: {}, rerenderTimer: null,
+            draftText: {}, bodyBoxCache: {}, rerenderTimer: null, status: {},
             composer: this._newComposerState(),
           };
           this._renderMiniThreadLoading(row);
@@ -5131,7 +5330,8 @@ module("lively.identity.ConstellationLounge")
 
         var actionsY = y + 20 + bodyH + 4;
         var actionsX = textX;
-        if (lively.identity.did.currentUser()) {
+        // On this device a Reply opens the plain-text composer (see _renderMiniComposerIfSignedIn).
+        if (self._local ? self._mayPostcard() : lively.identity.did.currentUser()) {
           var replyBtn = self._buildIconLabel("reply", "Reply", COMMENT_META_COLOR, function () {
             mt.replyBoxOpenFor = (mt.replyBoxOpenFor === reply.objId) ? null : reply.objId;
             self._renderMiniThread(row);
@@ -5247,16 +5447,21 @@ module("lively.identity.ConstellationLounge")
       // worth it for a first pass — a mini-card reply is text-only; the
       // full composer (with attachments) is still reachable via Reel mode.
       _renderMiniComposerIfSignedIn: function (row, container, key, parentObjId, x, y, w, placeholderText) {
-        if (!lively.identity.did.currentUser() || !parentObjId) return y;
+        // On this device writing is the shell's (cxPost, which asks the person first): plain text only, and a refusal or a "No" comes back as the shell's sentence,
+        // kept in mt.status[key] and drawn in the box until the next key typed in it, as _renderLocalComposer does for the reel's thread.
+        var local = this._local;
+        if (local ? !(this._mayPostcard() && parentObjId) : (!lively.identity.did.currentUser() || !parentObjId)) return y;
         var self = this;
         var mt = row.miniThread;
         var isRoot = key === "ROOT";
-        var PAD = 14, TOOLBAR_H = 30, BOTTOM_PAD = 12;
+        var PAD = 14, TOOLBAR_H = 30, BOTTOM_PAD = 12, STATUS_H = 30;
+        var status = local ? ((mt.status || {})[key] || "") : "";
         // 4px taller than the original 82/70 so one line of text (measured
         // live: 24px including the field's own 4px padding) fits the field
         // without counting as "grown".
-        var H = (isRoot ? 86 : 74) + (mt.composer.extra[key] || 0);   // extra: see _growComposerWithText
-        var fieldH = H - PAD - TOOLBAR_H - BOTTOM_PAD - 6;
+        var baseH = (isRoot ? 86 : 74) + (mt.composer.extra[key] || 0);   // extra: see _growComposerWithText
+        var H = baseH + (status ? STATUS_H : 0);
+        var fieldH = baseH - PAD - TOOLBAR_H - BOTTOM_PAD - 6;
         var toolbarY = H - BOTTOM_PAD - TOOLBAR_H;
 
         var box = new lively.morphic.Box(lively.rect(0, 0, w, H));
@@ -5278,6 +5483,22 @@ module("lively.identity.ConstellationLounge")
         this._wireComposerField(field, placeholder, key, mt.draftText, mt.composer, fieldH,
           function () { self._renderMiniThread(row); });
 
+        if (status) {
+          var statusLabel = new lively.morphic.Text(lively.rect(PAD, PAD + fieldH, w - PAD * 2, STATUS_H - 4), status);
+          statusLabel.applyStyle({
+            allowInput: false, selectable: false, fixedWidth: true, fixedHeight: true, fontSize: 9, textColor: Color.rgb(176, 42, 55),
+            fill: null, borderWidth: 0, clipMode: "hidden",
+          });
+          statusLabel.eventsAreIgnored = true;
+          box.addMorph(statusLabel);
+          // Typing in the field is an edit: the sentence was about what was sent before it, so it goes (the box keeps the room it made until the next rebuild).
+          var keyDownWithStatus = field.onKeyDown;
+          field.onKeyDown = function (evt) {
+            if (mt.status[key]) { delete mt.status[key]; statusLabel.remove(); }
+            return keyDownWithStatus.call(this, evt);
+          };
+        }
+
         var postLabel = isRoot ? "Comment" : "Reply";
         var postW = Math.max(56, postLabel.length * 7.5 + 32);
         var postBtn = new lively.morphic.Button(lively.rect(0, 0, postW, TOOLBAR_H));
@@ -5291,11 +5512,18 @@ module("lively.identity.ConstellationLounge")
         postBtn.onMouseDown = function () {
           if (sending) return;
           var text = (field.textString || "").trim();
-          if (!text) return;
+          // An empty comment is the shell's to answer in words, on this device.
+          if (!text && !local) return;
           sending = true;
+          if (local) { mt.draftText[key] = field.textString || ""; delete mt.status[key]; }
           self._paintPillButton(postBtn, { label: "Sending…", fillCss: COMMENT_ACCENT, textColor: Color.rgb(255, 255, 255), radius: TOOLBAR_H / 2 });
-          self._submitReply(parentObjId, text, null, function (err) {
+          (local ? function (done) { self._submitLocalReply(parentObjId, field.textString || "", done); }
+                 : function (done) { self._submitReply(parentObjId, text, null, done); })(function (err) {
             sending = false;
+            if (err && local) {
+              mt.status[key] = (err && err.message) || "The reply was not posted.";
+              return self._renderMiniThread(row);
+            }
             if (err) {
               self._paintPillButton(postBtn, { label: postLabel, fillCss: COMMENT_ACCENT, textColor: Color.rgb(255, 255, 255), radius: TOOLBAR_H / 2 });
               return self._showError("Could not send reply: " + err.message);
@@ -5317,6 +5545,7 @@ module("lively.identity.ConstellationLounge")
             borderCss: "1px solid rgb(224,224,224)",
           });
           cancelBtn.onMouseDown = function () {
+            if (mt.status) delete mt.status[key];
             mt.replyBoxOpenFor = null;
             self._renderMiniThread(row);
           };

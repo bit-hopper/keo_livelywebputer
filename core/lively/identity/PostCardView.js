@@ -1784,11 +1784,18 @@ module("lively.identity.PostCardView")
         // that actually lists a user's own authored cards is that mailbox
         // tab.
         _renderReactionsFooter: function (envelope) {
-          // A local card has no host to keep reactions: no footer (a comment chip is not offered either; the lounge shows the replies itself).
+          // A local card has no host to keep reactions: no pills. Its footer is drawn only for the comment chip that the lounge's Scroll view asks for
+          // (showCommentChip), which opens the replies the lounge shows itself; the reel's card has none.
           var reactionsOn = !this._local && !(envelope.state && envelope.state.reactionsEnabled === false);
           if (this._local) {
-            this._footerEl.style.display = "none";
             this._pillsWrapEl.innerHTML = "";
+            this._pillsWrapEl.style.display = "none";
+            if (this._showCommentChip || this._compactMode) {
+              this._footerEl.style.display = "flex";
+              this._renderCommentChip();
+            } else {
+              this._footerEl.style.display = "none";
+            }
             return;
           }
 
