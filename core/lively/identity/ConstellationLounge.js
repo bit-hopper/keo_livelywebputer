@@ -365,6 +365,7 @@ module("lively.identity.ConstellationLounge")
         this._local = false;
         this._address = null;      // the constellation's address as the shell lists it (host/c/name)
         this._envelopes = {};      // objId -> the envelope a feed or replies answer carried, so a card is not asked for twice
+        this._reactions = {};      // objId -> { star, goose, mine: { star, goose } } as the shell counted them with the last feed or card answer (read on this device only)
         this._localNote = "";      // what the shell says could not be shown (posts under a key not held, and so on)
         // Writing on this device (a "+ Postcard" and plain-text replies, both through the shell's cx.post) is its own flag: _canWrite stays false there,
         // because the other things it opens up (an event card's RSVP, rooms) are not built for a constellation read on this device.
@@ -4531,6 +4532,7 @@ module("lively.identity.ConstellationLounge")
         var self = this;
         return (rows || []).map(function (r) {
           if (r && r.objId && r.envelope) self._envelopes[r.objId] = self._noteName(r.envelope);
+          if (r && r.objId && r.reactions) self._reactions[r.objId] = r.reactions;
           return { objId: r.objId, replies: r.replies || 0 };
         });
       },
@@ -4923,6 +4925,12 @@ module("lively.identity.ConstellationLounge")
               // PostCardView.open call site in the app keeps natural
               // document order (opt-in flag, default false).
               opts.previewMode = true;
+              // Read on this device, in a private constellation: the star and goose, from the counts the shell gave with the feed (see _pressReaction).
+              if (self._localReactionsOn()) {
+                opts.localReactions = true;
+                opts.reactions = self._reactions[objId] || { star: 0, goose: 0, mine: { star: false, goose: false } };
+                opts.onReact = function (what, on) { self._pressReaction(box, objId, what, on); };
+              }
               box._renderedView = lively.identity.PostCardView.open(handle, objId, opts);
             }
             // Content may still be laying out / decrypting right after
@@ -4987,6 +4995,35 @@ module("lively.identity.ConstellationLounge")
         this._relayoutScrollRows();
       },
 
+      // Star and goose on the cards of a constellation read on this device: only a PRIVATE one (a reaction is sealed under the group's key, and a public constellation has none,
+      // so the shell refuses it there). A cluster that keeps no chat is refused by the shell too, in its own words, which then show in the card's sentence box.
+      _localReactionsOn: function () {
+        return !!(this._local && this._space && this._space.isPrivate);
+      },
+
+      // A press on the star or the goose of a card (`on` is false when the half pressed was the person's own). The shell does the act, and may put its own question to the person first;
+      // a refusal or a "No" comes back as a sentence and is shown in the card's own box. After it went through the card is read again from the shell (it does not answer from
+      // memory after a reaction), so the pill shows what the shell counts, including the other half letting go when this one replaced it. The card may have been replaced while the
+      // question was open (another card turned to, a new search): then only the counts kept here are updated.
+      _pressReaction: function (box, objId, what, on) {
+        var self = this, view = box._renderedView, li = lively.identity.localIdentity;
+        if (!view || !this._local) return;
+        function live() { return box._renderedView === view; }
+        li.cxReact(this._address, objId, what, on, function (err) {
+          if (err) {
+            if (live()) { view.setReactions(null); view.setReactionNote((err && err.message) || "The reaction was not sent."); }
+            return;
+          }
+          li.cxCard(self._address, objId, function (err2, r) {
+            var counts = !err2 && r && r.postcard && r.postcard.reactions;
+            if (counts) self._reactions[objId] = counts;
+            if (!live()) return;
+            view.setReactions(counts || null, on ? what : null);
+            if (!counts) view.setReactionNote("Your reaction was sent, but this device could not read the counts again. Turn to another card and back to see them.");
+          });
+        });
+      },
+
       _fetchEnvelope: function (objId, thenDo) {
         if (this._local) {
           // A feed or replies answer already carried it; otherwise the shell is asked for the one post (it may be under a key not held: its words come back).
@@ -4996,6 +5033,7 @@ module("lively.identity.ConstellationLounge")
           return lively.identity.localIdentity.cxCard(this._address, objId, function (err, r) {
             if (err || !r || !r.postcard || !r.postcard.envelope) return thenDo(err || new Error("no such post"));
             self._envelopes[objId] = self._noteName(r.postcard.envelope);
+            if (r.postcard.reactions) self._reactions[objId] = r.postcard.reactions;
             thenDo(null, r.postcard.envelope);
           });
         }

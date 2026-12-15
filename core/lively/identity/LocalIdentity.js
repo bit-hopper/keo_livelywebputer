@@ -431,7 +431,8 @@ module("lively.identity.LocalIdentity")
       cxKeychange: function cxKeychange(address, thenDo) { this._run("cx.keychange", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
       // Reading the postcards of a private constellation on the person's list (the shell opens them with the keys held on this device; shell/keo-cxfeed.js).
       // Nothing is asked of the person and no passkey is used; the shell contacts only a host that is on the list. `address` is the row's address.
-      //   cxFeed(address, { limit, cursor }) -> { postcards: [{ objId, replies, envelope }], cursor, text, address }   newest first; `envelope` is what PostCardView
+      //   cxFeed(address, { limit, cursor }) -> { postcards: [{ objId, replies, reactions, envelope }], cursor, text, address }   newest first; `reactions` is { star, goose, mine:
+      //                        { star, goose } }: how many people hold each and whether this person does (one reaction a person a post; counts only, never who); `envelope` is what PostCardView
       //                        draws (not signed, `local` is true); `cursor` is null at the end; `text` says in words what could not be shown
       //   cxCard(address, id)                -> { postcard: { objId, replies, envelope }, address }   one post
       //   cxReplies(address, id, { limit, cursor }) -> { postcards, cursor, text, address }   the replies to one post, oldest first
@@ -489,6 +490,13 @@ module("lively.identity.LocalIdentity")
       // whose message is a sentence. What comes back is an address, the post's id and its number: never a key.
       //   cxPost(address, card) -> { address, id, seq }
       cxPost: function cxPost(address, card, thenDo) { this._run("cx.post", { address: address, card: card }, CEREMONY_TIMEOUT_MS, thenDo); },
+      // A star or a goose on a post of a private constellation on the person's list, or taking it back (shell/keo-cxwrite.js react). `what` is "star" or "goose", `on` true
+      // (hold it) or false (take it back); a person holds ONE reaction to a post, so "on" of the other kind replaces the one held, in this one post. The shell refuses in words what
+      // it can (a public constellation, a key change due, too many in a minute or a day: the error's message is the sentence) and puts its own question to the person on the
+      // first reaction in a constellation after signing in (then not again until sign-out), so the ceremony's timeout applies. The answer is { address, id, seq, what, on }:
+      // read the counts again with cxCard, which the shell does not answer from memory after a reaction.
+      //   cxReact(address, post, what, on) -> { address, id, seq, what, on }
+      cxReact: function cxReact(address, post, what, on, thenDo) { this._run("cx.react", { address: address, post: post, what: what, on: on }, CEREMONY_TIMEOUT_MS, thenDo); },
       loungeGo: function loungeGo(address, thenDo) { this._run("world.go", { kind: "lounge", address: address }, 120000, thenDo || function () {}); },
       profileEnvelope: function profileEnvelope(thenDo) {
         var user = lively.identity.did.currentUser();

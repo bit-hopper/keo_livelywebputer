@@ -83,6 +83,7 @@ module("lively.identity.PostCardView")
           "_moreMenuOutsideHandler",
           "_footerEl",
           "_pillsWrapEl",
+          "_reactNoteEl",
           "_contentLoadStarted",
           "_decryptInFlight",
         ],
@@ -1784,15 +1785,19 @@ module("lively.identity.PostCardView")
         // that actually lists a user's own authored cards is that mailbox
         // tab.
         _renderReactionsFooter: function (envelope) {
-          // A local card has no host to keep reactions: no pills. Its footer is drawn only for the comment chip that the lounge's Scroll view asks for
-          // (showCommentChip), which opens the replies the lounge shows itself; the reel's card has none.
+          // A local card has no host to keep reactions, so the hosted pill (which asks one) is never drawn for it. The lounge that holds it may hand it the person's star and goose
+          // instead (options.localReactions, with the counts and onReact): those are kept by the keo shell, not here, and the pill is drawn from the counts the lounge gives (see
+          // _renderLocalReactionPills). Without that the footer is drawn only for the comment chip that the lounge's Scroll view asks for (showCommentChip), which opens the
+          // replies the lounge shows itself; the reel's card then has none.
           var reactionsOn = !this._local && !(envelope.state && envelope.state.reactionsEnabled === false);
           if (this._local) {
+            var localPills = !!(this._localReactions && this._onReact);
             this._pillsWrapEl.innerHTML = "";
-            this._pillsWrapEl.style.display = "none";
-            if (this._showCommentChip || this._compactMode) {
+            this._pillsWrapEl.style.display = localPills ? "" : "none";
+            if (localPills) this._renderLocalReactionPills();
+            if (localPills || this._showCommentChip || this._compactMode) {
               this._footerEl.style.display = "flex";
-              this._renderCommentChip();
+              if (this._showCommentChip || this._compactMode) this._renderCommentChip();
             } else {
               this._footerEl.style.display = "none";
             }
@@ -1989,6 +1994,91 @@ module("lively.identity.PostCardView")
           // so measuring before it is attached would put the burst in the
           // wrong spot.
           if (toAnimate) this._playReactionAnim(toAnimate.pill, toAnimate.em, toAnimate.emoji);
+        },
+
+        // The star and goose of a card read on this device (options.localReactions: the lounge gives the counts and `onReact`). ONE reaction a person a post, as the shell counts them:
+        // pressing the half that is yours takes it back (onReact(what, false)); pressing the other half puts that one in its place (onReact(other, true)), which is ONE post either
+        // way. This view sends nothing itself: onReact starts the shell's act (which may put a question to the person first), and the lounge calls setReactions when it went
+        // through or setReactions(null) and setReactionNote when it did not. While it is open the pressed half is grey and presses are ignored, so a second question cannot be asked
+        // behind the first. The tint and the rim are the hosted pill's (#fdeef3 and #f0a3bf); there are no names to list, so a half's tooltip says what pressing it does.
+        _renderLocalReactionPills: function () {
+          var self = this;
+          this._pillsWrapEl.innerHTML = "";
+          var counts = this._reactionCounts || {}, mine = counts.mine || {};
+          var edge = (mine.star || mine.goose) ? "#f0a3bf" : "#ddd";
+          var group = document.createElement("div");
+          group.setAttribute("role", "group");
+          group.setAttribute("aria-label", "Your reaction");
+          group.style.cssText = [
+            "flex:none", "display:grid", "grid-template-columns:1fr 1fr", "align-items:stretch", "overflow:hidden", "box-sizing:border-box",
+            "border-radius:13px", "font-size:14px", "color:#333", "border:1px solid " + edge, "background:#fafafa",
+          ].join(";");
+          var toAnimate = null;
+          [["star", "⭐", "Star", "Take back your star"], ["goose", "🪿", "Goose", "Take back your goose"]].forEach(function (k, idx) {
+            var what = k[0], emoji = k[1], isMine = !!mine[what], n = counts[what] || 0;
+            var label = isMine ? k[3] : k[2];
+            var pill = document.createElement("button");
+            var em = document.createElement("span");
+            em.textContent = emoji;
+            em.style.cssText = "display:inline-block;";
+            pill.appendChild(em);
+            if (n) {
+              var cnt = document.createElement("span");
+              cnt.textContent = self._abbreviateCount(n);
+              pill.appendChild(cnt);
+            }
+            pill.title = label;
+            pill.setAttribute("aria-pressed", isMine ? "true" : "false");
+            pill.setAttribute("aria-label", label + (n ? ", " + n : ""));
+            pill.style.cssText = [
+              "display:flex", "align-items:center", "justify-content:center", "gap:4px", "min-width:42px", "padding:2px 10px", "border:0", "margin:0", "font:inherit", "color:inherit",
+              "cursor:" + (self._reactBusy ? "default" : "pointer"),
+              "background:" + (self._reactBusy === what ? "#eee" : (isMine ? "#fdeef3" : "transparent")),
+              idx === 1 ? "border-left:1px solid " + edge : "",
+            ].join(";");
+            ["mousedown", "click"].forEach(function (t) {
+              pill.addEventListener(t, function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (t !== "click" || self._reactBusy) return;
+                self.setReactionNote("");
+                self._reactBusy = what;
+                self._renderLocalReactionPills();
+                self._onReact(what, !isMine);
+              });
+            });
+            group.appendChild(pill);
+            if (isMine && self._pendingReactionAnim === emoji) toAnimate = { pill: pill, em: em, emoji: emoji };
+          });
+          this._pillsWrapEl.appendChild(group);
+          this._pendingReactionAnim = null;
+          if (toAnimate) this._playReactionAnim(toAnimate.pill, toAnimate.em, toAnimate.emoji);
+        },
+
+        // The lounge's answer when the shell's act is over. `counts` is { star, goose, mine: { star, goose } } as the shell read them after the reaction (null: keep the ones
+        // shown, as after a refusal); `animateWhat` is the kind just put on, which gets the hosted pill's pop. Ends the busy state either way.
+        setReactions: function (counts, animateWhat) {
+          this._reactBusy = null;
+          if (counts && typeof counts === "object") this._reactionCounts = counts;
+          var mine = (counts && counts.mine) || {};
+          if (animateWhat && mine[animateWhat]) this._pendingReactionAnim = animateWhat === "star" ? "⭐" : "🪿";
+          if (this._local && this._localReactions && this._pillsWrapEl) this._renderLocalReactionPills();
+        },
+
+        // The shell's sentence about a reaction that did not go through (a limit, a "No", a key change that is due), in a soft box just above the footer. It stays until the next
+        // press or until this card is replaced by another; "" takes it away. It is the shell's own words and is drawn as text, never as markup.
+        setReactionNote: function (text) {
+          if (this._reactNoteEl) { this._reactNoteEl.remove(); this._reactNoteEl = null; }
+          if (!text || !this._frontEl) return;
+          var el = document.createElement("div");
+          el.setAttribute("role", "status");
+          el.textContent = String(text);
+          el.style.cssText = [
+            "position:absolute", "left:10px", "right:10px", "bottom:36px", "box-sizing:border-box", "padding:6px 9px", "font-size:12px", "line-height:1.35",
+            "color:#52525b", "background:#fff", "border:1px solid #ddd", "border-radius:8px", "z-index:3", "pointer-events:none",
+          ].join(";");
+          this._frontEl.appendChild(el);
+          this._reactNoteEl = el;
         },
 
         // 999 -> "999", 1234 -> "1.2k", 12345 -> "12k", 1500000 -> "1.5M".
@@ -2292,6 +2382,8 @@ module("lively.identity.PostCardView")
       //   (compactMode or showCommentChip) — the caller fetches this once
       //   up front so the chip doesn't flip from blank to a number after
       //   the fact.
+      // options.localReactions -> opt-in star and goose for a card read on this device (envelope.local): the pill is drawn from options.reactions ({ star, goose, mine: { star,
+      //   goose } }, as the shell counts them) and a press calls options.onReact(what, on) -- see _renderLocalReactionPills. Default false: a local card then has no pill.
       // options.audienceChip -> opt-in { label, icon?, title?, onClick? } pill in the
       //   handle row saying who the card is shared with (see setAudienceChip).
       // options.onEnvelope -> fired with (envelope, view) each time the card has
@@ -2316,6 +2408,10 @@ module("lively.identity.PostCardView")
         view._commentCount = opts.commentCount || 0;
         view._commentsExpanded = false;
         view._onToggleComments = opts.onToggleComments || null;
+        view._localReactions = !!opts.localReactions;
+        view._reactionCounts = opts.reactions || null;
+        view._onReact = opts.onReact || null;
+        view._reactBusy = null;
         view._audienceChip = opts.audienceChip || null;
         view._onEnvelope = opts.onEnvelope || null;
         if (opts.target) {
