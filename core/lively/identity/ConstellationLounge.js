@@ -160,6 +160,9 @@ module("lively.identity.ConstellationLounge")
     var BOTTOM_MARGIN = 20;    // space left below the comment thread before the viewport's bottom edge
     var TOP = 56;              // top margin below the menu bar
     var SEARCH_W = 490, SEARCH_H = 45;
+    // Read on this device, in a window too narrow for the search box at its floor (SEARCH_MIN_W) and the "+" together, the search folds to its round icon (SEARCH_H wide); pressing it opens
+    // the box in place, up to this wide, over the "+ Postcard" pill (see _applySearchFold).
+    var SEARCH_OPEN_W = 290;
     // The most postcards a search on this device reads (the shell gives fifty at a time): the map's ceiling too. A constellation with more is searched in its newest.
     var LOCAL_SEARCH_MAX = 500;
     // Room kept at the right end of the search box, while a search on this device is on, for "N of M" and the close glyph (see _searchFieldRect).
@@ -180,6 +183,10 @@ module("lively.identity.ConstellationLounge")
     var SORT_W = 132, SORT_H = SEARCH_H;   // same height as the search box, same row
     var SORT_ITEM_H = 32;
     var SORT_OPTIONS = ["Stellar", "New", "Hyphy", "Goosed"];
+    // Read on this device only the orders that can be worked out here are offered: New is the feed as it comes, Hyphy is ordered by the comment count each feed row carries.
+    // Stellar and Goosed are reaction counts, which nothing keeps here yet. The first is the one chosen when the lounge opens (the hosted lounge opens on Stellar).
+    var SORT_OPTIONS_LOCAL = ["New", "Hyphy"];
+    var SORT_CAPPED_W = 200, SORT_CAPPED_HEADER_H = 34;   // the menu's wider, two-line header when the order was made from the newest LOCAL_SEARCH_MAX only
     // Feed route's ?sort= value per option. New has none (newest first).
     var SORT_PARAMS = { Stellar: "starred", Goosed: "goosed", Hyphy: "hyphy" };
     // Flavor emoji shown after each option's name (display only — the option
@@ -389,7 +396,8 @@ module("lively.identity.ConstellationLounge")
       // opened before it is joined). opts: { address }, as the Constellations window lists it.
       // There is no page from a host to start from, so the panel is made from what the address says and from what the shell says with the first feed (_applySpace);
       // the feed, a card and its replies come from the shell (LocalIdentity cxFeed, cxCard, cxReplies). Writing is offered to a member only (a "+ Postcard" and plain-text
-      // replies, through cx.post); search and the Reel / Scroll toggle work on the posts this device has opened; no events, member list, presence or sorting yet.
+      // replies, through cx.post); search, the Reel / Scroll toggle and the sort (New, Hyphy) work on the posts this device has opened; no events, member list, presence,
+      // reactions or the reaction orders (Stellar, Goosed) yet.
       openLocal: function (opts) {
         var address = String((opts && opts.address) || "");
         var m = /^(.*)\/c\/([^/]+)$/.exec(address);
@@ -619,15 +627,31 @@ module("lively.identity.ConstellationLounge")
         // search box now (toggle immediately right of sort-by), so the
         // reserved-space math below has to account for both widths plus
         // their gaps, not just SORT_W.
-        // Read on this device there is no sort-by (its orders are reaction counts, which are not kept here yet), so only the toggle is left of the search box.
-        var LEFT_MENUS_W = this._local ? VIEW_TOGGLE_W : SORT_W + VIEW_TOGGLE_GAP + VIEW_TOGGLE_W;
-        var searchRowAvail = Math.max(0, membersX - GUTTER - (rightColX + GUTTER + LEFT_MENUS_W + GUTTER));
+        var LEFT_MENUS_W = SORT_W + VIEW_TOGGLE_GAP + VIEW_TOGGLE_W;
+        // Read on this device "+ Postcard" is the way to write from the lounge, and the sort-by button takes room from the row: the search box would fill everything up to the
+        // members column and the pill would vanish (measured: at a 1500 px window). So the room the pill needs is kept to the right of the search box first, and when the box
+        // would then be narrower than SEARCH_MIN_W the circle's room, and when even that does not fit nothing is kept (the old rule: the pill degrades by disappearing).
+        // Against a host nothing is kept, as before.
+        var searchReserve = 0;
+        if (this._local) {
+          var pillNeed = (this._createBtnW || CREATE_BTN_W) + GUTTER * 2 + VIEW_TOGGLE_GAP;
+          var circleNeed = CREATE_BTN_CIRCLE_W + GUTTER + VIEW_TOGGLE_GAP;
+          var roomFor = function (need) { return membersX - (rightColX + GUTTER + LEFT_MENUS_W) - need >= SEARCH_MIN_W; };
+          searchReserve = roomFor(pillNeed) ? pillNeed : (roomFor(circleNeed) ? circleNeed : 0);
+        }
+        // Where not even the round "+" fits beside the search box at its floor, the search folds to its icon (the row is then Sort, toggle, icon, "+ Postcard": see below).
+        var foldSearch = !!(this._local && !searchReserve);
+        this._searchFolded = foldSearch;
+        if (!foldSearch) this._searchOpen = false;
+        var searchRowAvail = searchReserve
+          ? membersX - searchReserve - (rightColX + GUTTER + LEFT_MENUS_W)
+          : Math.max(0, membersX - GUTTER - (rightColX + GUTTER + LEFT_MENUS_W + GUTTER));
         var searchW = Math.max(SEARCH_MIN_W, Math.min(SEARCH_W, searchRowAvail));
         var minSearchX = rightColX + GUTTER + LEFT_MENUS_W;
         var searchX = Math.max(minSearchX, (W - searchW) / 2 + 100);
         // Keep the box clear of the members column even when the centering
         // formula above would otherwise push it past that edge.
-        searchX = Math.max(minSearchX, Math.min(searchX, membersX - GUTTER - searchW));
+        searchX = Math.max(minSearchX, Math.min(searchX, membersX - (searchReserve || GUTTER) - searchW));
         // "+ Postcard" sits centered in the horizontal gap between the
         // search box's right edge and the members column's left edge,
         // rather than pinned to either one — width comes from
@@ -640,9 +664,9 @@ module("lively.identity.ConstellationLounge")
         // "+" circle (createBtnFitsCircle, _setCreateBtnCompact), and only
         // once even that doesn't fit does it disappear entirely, same
         // "degrade by disappearing" precedent as _renderEventCard's own
-        // no-room bail-out. A menu bar "New postcard" entry
-        // (MenuBarEntry.js) already offers the same action, so hiding
-        // this shortcut at that final extreme isn't a functionality loss.
+        // no-room bail-out. (Read on this device the search folds to its icon
+        // before that point, so the "+" is kept at every width; the menu bar
+        // has no "New postcard" entry that could stand in for it.)
 
         var createBtnW = this._createBtnW || CREATE_BTN_W;
         var createGapStart = searchX + searchW + VIEW_TOGGLE_GAP;
@@ -678,10 +702,25 @@ module("lively.identity.ConstellationLounge")
           createBtnX: createBtnX, createBtnY: TOP, createBtnFits: createBtnFits,
           createBtnCircleX: createBtnCircleX, createBtnFitsCircle: createBtnFitsCircle,
         };
+        // Folded: the row starts at the right column and runs Sort, toggle, the search icon, then the create control right after the icon (the pill if it fits before the members
+        // column, else the round "+", else nothing). Opened, the box takes the pill's place up to SEARCH_OPEN_W (or the members column) and the create control is hidden meanwhile.
+        if (foldSearch) {
+          var fSearchX = rightColX + SORT_W + VIEW_TOGGLE_GAP + VIEW_TOGGLE_W + VIEW_TOGGLE_GAP;
+          var fCreateX = fSearchX + SEARCH_H + GUTTER;
+          g.sortByX = rightColX;
+          g.toggleX = rightColX + SORT_W + VIEW_TOGGLE_GAP;
+          g.searchX = fSearchX;
+          g.searchW = this._searchOpen ? Math.max(SEARCH_H, Math.min(SEARCH_OPEN_W, membersX - GUTTER - fSearchX)) : SEARCH_H;
+          g.createBtnX = fCreateX;
+          g.createBtnCircleX = fCreateX;
+          g.createBtnFits = !this._searchOpen && membersX - fCreateX >= createBtnW + GUTTER;
+          g.createBtnFitsCircle = !this._searchOpen && membersX - fCreateX >= CREATE_BTN_CIRCLE_W + GUTTER;
+        }
 
         if (this._searchBox) {
           this._searchBox.setPosition(lively.pt(g.searchX, g.searchY));
           this._applySearchWidth(g.searchW);
+          this._applySearchFold();
         }
         if (this._viewToggleBox) this._viewToggleBox.setPosition(lively.pt(g.toggleX, g.toggleY));
         if (this._sortByBox) this._sortByBox.setPosition(lively.pt(g.sortByX, g.sortByY));
@@ -814,7 +853,7 @@ module("lively.identity.ConstellationLounge")
         $world.addMorph(this._viewToggleBox);
         this._updateViewToggleStyle();
 
-        this._sortSelection = SORT_OPTIONS[0];
+        this._sortSelection = this._sortOptions()[0];
         this._sortByBox = this._buildSortByButton();
         $world.addMorph(this._sortByBox);
 
@@ -947,12 +986,8 @@ module("lively.identity.ConstellationLounge")
           this._navBox, this._threadContainer, this._spacesBox, this._membersBox,
         ].forEach(this._disableDragging, this);
 
-        // Read on this device the search and the Reel / Scroll toggle work on the posts this device has opened (see "search" and "scroll view"). Sort-by does not
-        // yet: its orders are reaction counts, which nothing keeps here. It stays built, so a later piece can turn it on, and is only hidden. "+ Postcard" is not
-        // among them: it writes through the shell (_mayPostcard), and _layout shows it when it fits.
-        if (this._local) {
-          [this._sortByBox].forEach(function (m) { if (m) m.setVisible(false); });
-        }
+        // Read on this device the search, the Reel / Scroll toggle and the sort (New and Hyphy) work on the posts this device has opened (see "search", "scroll
+        // view" and "sort by"). "+ Postcard" writes through the shell (_mayPostcard), and _layout shows it when it fits.
 
         this._layout();
       },
@@ -1113,7 +1148,16 @@ module("lively.identity.ConstellationLounge")
           clipMode: "hidden",
           whiteSpaceHandling: "pre",
         });
+        // The icon takes no press of its own: the box does (a press on the folded icon opens the box, see _openSearch).
+        icon.eventsAreIgnored = true;
         box.addMorph(icon);
+        this._searchIcon = icon;
+        box.onMouseDown = function (evt) {
+          if (!self._searchClosed()) return false;
+          self._openSearch();
+          evt.stop();
+          return true;
+        };
 
         var fieldRect = this._searchFieldRect(SEARCH_W);
 
@@ -1138,6 +1182,12 @@ module("lively.identity.ConstellationLounge")
         // other Lively input-line field).
         var superKeyDown = field.onKeyDown;
         field.onKeyDown = function (evt) {
+          // Esc folds an opened box back to its icon (only where the box can fold); the words that were typed but not searched are put back to the ones that are on.
+          if (evt.getKeyCode && evt.getKeyCode() === 27 && self._searchFolded && self._searchOpen) {
+            self._closeSearch();
+            evt.stop();
+            return true;
+          }
           if (evt.getKeyCode && evt.getKeyCode() === 13) {
             self._updateSearchPlaceholder();   // an emptied box and Enter: the placeholder comes back (the key before may not have shown it yet)
             self.search(field.textString);
@@ -1162,6 +1212,8 @@ module("lively.identity.ConstellationLounge")
       // pinned at whatever width the box was first built with.
       _applySearchWidth: function (w) {
         if (this._searchBox) this._searchBox.setExtent(lively.pt(w, SEARCH_H));
+        // Folded to its icon the box is too narrow for the field and the status (their widths would be negative): they are hidden then and left as they were.
+        if (this._searchClosed()) return;
         var fr = this._searchFieldRect(w);
         if (this._searchField) this._searchField.setExtent(fr.extent());
         if (this._searchPlaceholder) this._searchPlaceholder.setExtent(fr.extent());
@@ -1171,7 +1223,64 @@ module("lively.identity.ConstellationLounge")
       },
 
       _updateSearchPlaceholder: function () {
-        if (this._searchPlaceholder) this._searchPlaceholder.setVisible(!this._searchField.textString);
+        if (this._searchPlaceholder) this._searchPlaceholder.setVisible(!this._searchField.textString && !this._searchClosed());
+      },
+
+      // ── the search folded to its icon (read on this device, in a window too narrow for the box and the "+" together) ──
+
+      // True while the box is only its round icon: folded by the layout and not opened.
+      _searchClosed: function () {
+        return !!(this._local && this._searchFolded && !this._searchOpen);
+      },
+
+      // A press on the icon: the box opens in place and takes the focus; a press anywhere else in the page (outside the box) folds it back.
+      _openSearch: function () {
+        var self = this;
+        if (!this._local || !this._searchFolded || this._searchOpen) return;
+        this._searchOpen = true;
+        this._layout();
+        var f = this._searchField;
+        if (f) setTimeout(function () { if (self._searchOpen && f.focus) f.focus(); }, 0);
+        this._searchAway = function (evt) {
+          var node = self._searchBox && self._searchBox.renderContext && self._searchBox.renderContext().shapeNode;
+          if (node && evt.target && node.contains(evt.target)) return;
+          self._closeSearch();
+        };
+        document.addEventListener("mousedown", this._searchAway, true);
+      },
+
+      _closeSearch: function () {
+        if (this._searchAway) { document.removeEventListener("mousedown", this._searchAway, true); this._searchAway = null; }
+        if (!this._searchOpen) return;
+        this._searchOpen = false;
+        // what was typed and not searched goes; the words that are on stay
+        if (this._searchField) this._searchField.textString = this._feedQuery || "";
+        this._layout();
+        this._updateSearchPlaceholder();
+      },
+
+      // What the box looks like folded or opened: folded and no search on, the white round icon; folded with a search on, the pink round icon with a white glyph and a tooltip that says
+      // what is searched and how many matched; opened (or not folded), the box as it always was. The field, its placeholder and the status show only when the box is not folded closed.
+      _applySearchFold: function () {
+        var closed = this._searchClosed(), on = !!this._feedQuery;
+        if (this._searchField) this._searchField.setVisible(!closed);
+        if (this._searchPlaceholder) this._searchPlaceholder.setVisible(!closed && !(this._searchField && this._searchField.textString));
+        if (this._searchCountLabel) this._searchCountLabel.setVisible(!closed && !!this._searchStatusOn);
+        if (this._searchClearBtn) this._searchClearBtn.setVisible(!closed && !!this._searchStatusOn);
+        var filled = closed && on;
+        if (this._searchBox) {
+          this._searchBox.setFill(filled ? Color.rgb(232, 73, 126) : Color.white);
+          var info = this._searchInfo;
+          this._searchBox.toolTip = closed
+            ? (on ? "Search: " + this._feedQuery + (info ? " (" + info.matches + " of " + info.total + (info.more ? "+" : "") + ")" : "") : "Search")
+            : "";
+        }
+        if (this._searchIcon) {
+          this._searchIcon.applyStyle({ textColor: filled ? Color.white : Color.rgb(232, 73, 126) });   // COMMENT_ACCENT (#e8497e)
+          // centred in the round icon when folded, at the left edge of the field when the box is wide (where _buildSearchField put it)
+          var ix = closed ? Math.round((SEARCH_H - 30) / 2) : Math.round((42 - 30) / 2);
+          if (this._searchIcon.getPosition().x !== ix) this._searchIcon.setPosition(lively.pt(ix, this._searchIcon.getPosition().y));
+        }
       },
 
       // The original PartsBin part's own convention — firing Go calls a
@@ -1232,6 +1341,7 @@ module("lively.identity.ConstellationLounge")
           this._searchClearBtn.setVisible(on);
         }
         this._applySearchWidth(this._searchBox.getExtent().x);
+        this._applySearchFold();
       },
 
       // The words of a search or of a card's text, folded for comparing: capitals and accents ignored. `map[i]` is where the i-th folded character began in the
@@ -1318,6 +1428,11 @@ module("lively.identity.ConstellationLounge")
     // Hyphy by comment count, New is newest first) ─────────────────────────
 
     "sort by", {
+      // The orders the menu offers: all four against a host, New and Hyphy on this device (SORT_OPTIONS_LOCAL).
+      _sortOptions: function () {
+        return this._local ? SORT_OPTIONS_LOCAL : SORT_OPTIONS;
+      },
+
       _buildSortByButton: function () {
         var self = this;
         var box = new lively.morphic.Box(lively.rect(0, 0, SORT_W, SORT_H));
@@ -1371,13 +1486,17 @@ module("lively.identity.ConstellationLounge")
         if (this._sortByDropdown) return this._closeSortByDropdown();
 
         var self = this;
-        var itemsH = SORT_OPTIONS.length * SORT_ITEM_H;
-        var headerH = 26;
+        var options = this._sortOptions();
+        var itemsH = options.length * SORT_ITEM_H;
+        // Read on this device an order made from the newest LOCAL_SEARCH_MAX postcards only says so in a second header line (_sortCapped, set by _fetchFeedLocal).
+        var capped = !!(this._local && this._sortCapped);
+        var headerH = capped ? SORT_CAPPED_HEADER_H : 26;
+        var dropW = capped ? SORT_CAPPED_W : SORT_W;
         // +4: bottom breathing room — the last row's own bottom edge landed
         // 1px past the dropdown box's bottom otherwise (confirmed live),
         // since headerH + itemsH alone accounts for exactly the rows'
         // stacked height with nothing left over for the box's own border.
-        var dropdown = new lively.morphic.Box(lively.rect(0, 0, SORT_W, headerH + itemsH + 4));
+        var dropdown = new lively.morphic.Box(lively.rect(0, 0, dropW, headerH + itemsH + 4));
         dropdown.setFill(Color.white);
         dropdown.applyStyle({ borderWidth: 1, borderColor: Color.rgb(232, 73, 126), borderRadius: 8 });   // COMMENT_ACCENT (#e8497e)
 
@@ -1385,12 +1504,22 @@ module("lively.identity.ConstellationLounge")
           fontSize: 10, textColor: Color.rgb(140, 140, 140), fixedWidth: true, fixedHeight: true,
         });
         header.setPosition(lively.pt(12, 6));
-        header.setExtent(lively.pt(SORT_W - 24, 16));
+        header.setExtent(lively.pt(dropW - 24, 16));
         header.applyStyle({ borderWidth: 0 });
         header.eventsAreIgnored = true;
         dropdown.addMorph(header);
+        if (capped) {
+          var capNote = lively.morphic.Text.makeLabel("Newest " + LOCAL_SEARCH_MAX + " postcards only", {
+            fontSize: 10, textColor: Color.rgb(140, 140, 140), fixedWidth: true, fixedHeight: true,
+          });
+          capNote.setPosition(lively.pt(12, 20));
+          capNote.setExtent(lively.pt(dropW - 24, 16));
+          capNote.applyStyle({ borderWidth: 0 });
+          capNote.eventsAreIgnored = true;
+          dropdown.addMorph(capNote);
+        }
 
-        SORT_OPTIONS.forEach(function (option, i) {
+        options.forEach(function (option, i) {
           var isSelected = option === self._sortSelection;
           var row = lively.morphic.Text.makeLabel(sortDisplay(option), {
             fontSize: 12,
@@ -1429,6 +1558,14 @@ module("lively.identity.ConstellationLounge")
         if (this._sortByLabel) this._sortByLabel.setTextString(sortDisplay(option));
         this._closeSortByDropdown();
         if (changed) this._fetchFeed(this._feedQuery);
+      },
+
+      // A post made on this device puts the order back to the first one (New), so that the new postcard, which has no comments, is the one shown first.
+      _resetSort: function () {
+        this._sortSelection = this._sortOptions()[0];
+        this._sortCapped = false;
+        if (this._sortByLabel) this._sortByLabel.setTextString(sortDisplay(this._sortSelection));
+        this._closeSortByDropdown();
       },
     },
 
@@ -1611,8 +1748,8 @@ module("lively.identity.ConstellationLounge")
         var self = this;
         lively.require("lively.identity.PostCardEditor").toRun(function () {
           lively.identity.PostCardEditor.newLocalCard(self._address, {
-            // A search that is on is ended, so that the new card, which may not hold the words, is the one shown first.
-            onPosted: function () { self._clearSearch(); self._fetchFeedLocal(); },
+            // A search that is on is ended and the order goes back to New, so that the new card, which may not hold the words and has no comments, is the one shown first.
+            onPosted: function () { self._clearSearch(); self._resetSort(); self._fetchFeedLocal(); },
           });
         });
       },
@@ -4402,11 +4539,16 @@ module("lively.identity.ConstellationLounge")
       // that hold every word of it, in the title or the words, are kept in the feed's order. _searchInfo says how many matched of how many were read ("more": the
       // bound was reached and the constellation holds still more, which are not searched). Comments are not searched. A postcard waiting for a key is not read
       // here, so it is not searched either; the shell's note about it stays.
+      // With Hyphy chosen every page is read the same way (the shell has no ranked order to ask for) and the postcards, those that match the search if one is on, are put in order
+      // of the number of comments each feed row carries, the most first; equal counts stay in the feed's order (newest first). _sortCapped says the order was made from the newest
+      // LOCAL_SEARCH_MAX postcards only because the constellation holds more (the menu says so). New is the feed as it comes, paged as the person turns.
       _fetchFeedLocal: function () {
         var self = this, q = this._feedQuery || null;
+        var ranked = this._sortSelection === "Hyphy";
         var token = this._localFeedToken = (this._localFeedToken || 0) + 1;
-        function finish(data, rows, cursor, info) {
+        function finish(data, rows, cursor, info, capped) {
           if (token !== self._localFeedToken) return;   // a newer read (another search, a post) took over while this one was paging
+          self._sortCapped = !!(ranked && capped);
           self._feedCards = rows;
           self._feedCursor = cursor;
           self._localProblem = null;
@@ -4425,8 +4567,8 @@ module("lively.identity.ConstellationLounge")
           if (token !== self._localFeedToken) return;
           if (err) return self._showLocalFeedProblem(err.message || String(err));
           var rows = self._takeLocalRows(data.postcards), cursor = data.cursor || null;
-          if (!q) return finish(data, rows, cursor, null);
-          var words = self._searchWords(q);
+          if (!q && !ranked) return finish(data, rows, cursor, null, false);
+          var words = q ? self._searchWords(q) : null;
           (function more() {
             if (cursor && rows.length < LOCAL_SEARCH_MAX) {
               return lively.identity.localIdentity.cxFeed(self._address, { cursor: cursor, limit: 50 }, function (err2, page) {
@@ -4437,8 +4579,16 @@ module("lively.identity.ConstellationLounge")
                 more();
               });
             }
-            var hits = rows.filter(function (r) { return self._matchesSearch(self._envelopes[r.objId], words); });
-            finish(data, hits, null, { matches: hits.length, total: rows.length, more: !!cursor });
+            // Pages come in fifties, so the last one can take the list past the bound: the extra, oldest postcards are dropped so that what is said ("Newest 500") is what was used.
+            var capped = !!cursor || rows.length > LOCAL_SEARCH_MAX;
+            if (rows.length > LOCAL_SEARCH_MAX) rows = rows.slice(0, LOCAL_SEARCH_MAX);
+            var hits = q ? rows.filter(function (r) { return self._matchesSearch(self._envelopes[r.objId], words); }) : rows.slice();
+            if (ranked) {
+              hits = hits.map(function (r, i) { return { r: r, i: i }; })
+                .sort(function (a, b) { return (b.r.replies - a.r.replies) || (a.i - b.i); })
+                .map(function (x) { return x.r; });
+            }
+            finish(data, hits, null, q ? { matches: hits.length, total: rows.length, more: capped } : null, capped);
           })();
         });
       },
