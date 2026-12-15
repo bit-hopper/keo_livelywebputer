@@ -183,9 +183,9 @@ module("lively.identity.ConstellationLounge")
     var SORT_W = 132, SORT_H = SEARCH_H;   // same height as the search box, same row
     var SORT_ITEM_H = 32;
     var SORT_OPTIONS = ["Stellar", "New", "Hyphy", "Goosed"];
-    // Read on this device only the orders that can be worked out here are offered: New is the feed as it comes, Hyphy is ordered by the comment count each feed row carries.
-    // Stellar and Goosed are reaction counts, which nothing keeps here yet. The first is the one chosen when the lounge opens (the hosted lounge opens on Stellar).
-    var SORT_OPTIONS_LOCAL = ["New", "Hyphy"];
+    // Read on this device all four orders are offered, each worked out from what each feed row carries: New is the feed as it comes, Hyphy is ordered by the comment count,
+    // Stellar by the star count and Goosed by the goose count (the shell counts them, see _reactions). The first is the one chosen when the lounge opens, Stellar, as the hosted lounge does.
+    var SORT_OPTIONS_LOCAL = ["Stellar", "New", "Hyphy", "Goosed"];
     var SORT_CAPPED_W = 200, SORT_CAPPED_HEADER_H = 34;   // the menu's wider, two-line header when the order was made from the newest LOCAL_SEARCH_MAX only
     // Feed route's ?sort= value per option. New has none (newest first).
     var SORT_PARAMS = { Stellar: "starred", Goosed: "goosed", Hyphy: "hyphy" };
@@ -397,8 +397,8 @@ module("lively.identity.ConstellationLounge")
       // opened before it is joined). opts: { address }, as the Constellations window lists it.
       // There is no page from a host to start from, so the panel is made from what the address says and from what the shell says with the first feed (_applySpace);
       // the feed, a card and its replies come from the shell (LocalIdentity cxFeed, cxCard, cxReplies). Writing is offered to a member only (a "+ Postcard" and plain-text
-      // replies, through cx.post); search, the Reel / Scroll toggle and the sort (New, Hyphy) work on the posts this device has opened; no events, member list, presence,
-      // reactions or the reaction orders (Stellar, Goosed) yet.
+      // replies, through cx.post); search, the Reel / Scroll toggle and the sort (Stellar, New, Hyphy, Goosed) work on the posts this device has opened; no events, member
+      // list or presence yet.
       openLocal: function (opts) {
         var address = String((opts && opts.address) || "");
         var m = /^(.*)\/c\/([^/]+)$/.exec(address);
@@ -987,7 +987,7 @@ module("lively.identity.ConstellationLounge")
           this._navBox, this._threadContainer, this._spacesBox, this._membersBox,
         ].forEach(this._disableDragging, this);
 
-        // Read on this device the search, the Reel / Scroll toggle and the sort (New and Hyphy) work on the posts this device has opened (see "search", "scroll
+        // Read on this device the search, the Reel / Scroll toggle and the sort (Stellar, New, Hyphy and Goosed) work on the posts this device has opened (see "search", "scroll
         // view" and "sort by"). "+ Postcard" writes through the shell (_mayPostcard), and _layout shows it when it fits.
 
         this._layout();
@@ -1429,7 +1429,7 @@ module("lively.identity.ConstellationLounge")
     // Hyphy by comment count, New is newest first) ─────────────────────────
 
     "sort by", {
-      // The orders the menu offers: all four against a host, New and Hyphy on this device (SORT_OPTIONS_LOCAL).
+      // The orders the menu offers: all four, against a host and on this device (SORT_OPTIONS_LOCAL).
       _sortOptions: function () {
         return this._local ? SORT_OPTIONS_LOCAL : SORT_OPTIONS;
       },
@@ -1561,9 +1561,10 @@ module("lively.identity.ConstellationLounge")
         if (changed) this._fetchFeed(this._feedQuery);
       },
 
-      // A post made on this device puts the order back to the first one (New), so that the new postcard, which has no comments, is the one shown first.
+      // A post made on this device puts the order back to New, so that the new postcard, which has no comments, stars or geese, is the one shown first (under Stellar, the
+      // default, it would come after every postcard that has a star).
       _resetSort: function () {
-        this._sortSelection = this._sortOptions()[0];
+        this._sortSelection = "New";
         this._sortCapped = false;
         if (this._sortByLabel) this._sortByLabel.setTextString(sortDisplay(this._sortSelection));
         this._closeSortByDropdown();
@@ -4541,12 +4542,15 @@ module("lively.identity.ConstellationLounge")
       // that hold every word of it, in the title or the words, are kept in the feed's order. _searchInfo says how many matched of how many were read ("more": the
       // bound was reached and the constellation holds still more, which are not searched). Comments are not searched. A postcard waiting for a key is not read
       // here, so it is not searched either; the shell's note about it stays.
-      // With Hyphy chosen every page is read the same way (the shell has no ranked order to ask for) and the postcards, those that match the search if one is on, are put in order
-      // of the number of comments each feed row carries, the most first; equal counts stay in the feed's order (newest first). _sortCapped says the order was made from the newest
-      // LOCAL_SEARCH_MAX postcards only because the constellation holds more (the menu says so). New is the feed as it comes, paged as the person turns.
+      // With Hyphy, Stellar or Goosed chosen every page is read the same way (the shell has no ranked order to ask for) and the postcards, those that match the search if one is on,
+      // are put in order of a count the feed rows carry, the most first: the comments (Hyphy), the stars (Stellar) or the geese (Goosed). Equal counts stay in the feed's order
+      // (newest first), so a postcard with none of that kind comes after those that have some. _sortCapped says the order was made from the newest LOCAL_SEARCH_MAX postcards
+      // only because the constellation holds more (the menu says so). New is the feed as it comes, paged as the person turns.
+      // The order is made when the feed is read, not when somebody reacts: a postcard does not move under the hand of the person who has just pressed its star.
       _fetchFeedLocal: function () {
         var self = this, q = this._feedQuery || null;
-        var ranked = this._sortSelection === "Hyphy";
+        var ranked = this._sortSelection === "Hyphy" || this._sortSelection === "Stellar" || this._sortSelection === "Goosed";
+        var countOf = this._localRankCount(this._sortSelection);
         var token = this._localFeedToken = (this._localFeedToken || 0) + 1;
         function finish(data, rows, cursor, info, capped) {
           if (token !== self._localFeedToken) return;   // a newer read (another search, a post) took over while this one was paging
@@ -4587,12 +4591,22 @@ module("lively.identity.ConstellationLounge")
             var hits = q ? rows.filter(function (r) { return self._matchesSearch(self._envelopes[r.objId], words); }) : rows.slice();
             if (ranked) {
               hits = hits.map(function (r, i) { return { r: r, i: i }; })
-                .sort(function (a, b) { return (b.r.replies - a.r.replies) || (a.i - b.i); })
+                .sort(function (a, b) { return (countOf(b.r) - countOf(a.r)) || (a.i - b.i); })
                 .map(function (x) { return x.r; });
             }
             finish(data, hits, null, q ? { matches: hits.length, total: rows.length, more: capped } : null, capped);
           })();
         });
+      },
+
+      // What a feed row is ranked by for an order read on this device: its comments (Hyphy), its stars (Stellar) or its geese (Goosed), as whole numbers (a row the shell
+      // gave no count for ranks as 0). Not for New, which has no ranking.
+      _localRankCount: function (order) {
+        var self = this;
+        function whole(n) { return (typeof n === "number" && isFinite(n) && n > 0) ? n : 0; }
+        if (order === "Stellar") return function (r) { var c = self._reactions[r.objId]; return whole(c && c.star); };
+        if (order === "Goosed") return function (r) { var c = self._reactions[r.objId]; return whole(c && c.goose); };
+        return function (r) { return whole(r.replies); };
       },
 
       // An empty reel or a feed that could not be read says why in the card's place, in the shell's own words (and in the list's, in the Scroll view).
