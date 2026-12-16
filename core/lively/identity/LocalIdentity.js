@@ -35,8 +35,22 @@ module("lively.identity.LocalIdentity")
         return !!(window.keo && !window.keo.standalone && typeof window.keo.call === "function");
       },
 
-      create: function create(label, thenDo) {
-        this._run("identity.create", { label: label }, CEREMONY_TIMEOUT_MS, thenDo);
+      // options.backup: what to do about the first backup copy: "folder" (the folder chosen with backupPick), "download", or nothing. The answer's `backup`
+      // says what happened: { mode, saved, folder, name, error }.
+      create: function create(label, thenDo, options) {
+        this._run("identity.create", { label: label, backup: options && options.backup }, CEREMONY_TIMEOUT_MS, thenDo);
+      },
+
+      // The folder the backup goes to. { folder, lost }: `folder` is the chosen folder's NAME when it can be written now, `lost` the name of one chosen earlier that
+      // needs the person's OK again; both null when none was chosen. Asks nothing of the person.
+      backupState: function backupState(thenDo) {
+        this._run("backup.state", {}, 30000, thenDo);
+      },
+
+      // Chooses the folder. The shell puts its own question first and then the browser's chooser; a person can take their time, so the wait is as long as a passkey's.
+      // Answers { folder } (a name, never a path or a handle) or an error whose message is a sentence.
+      backupPick: function backupPick(thenDo) {
+        this._run("backup.pick", {}, CEREMONY_TIMEOUT_MS, thenDo);
       },
 
       list: function list(thenDo) {

@@ -43,6 +43,7 @@ module("lively.identity.RegisterDialog")
     "lively.identity.WebAuthn",
     "lively.identity.UserSpace",
     "lively.identity.LocalIdentity",
+    "lively.identity.BackupStep",
     "lively.identity.PasskeyPrimingDialog",
     "lively.persistence.BuildSpec",
     "lively.morphic.Complete",
@@ -118,7 +119,8 @@ module("lively.identity.RegisterDialog")
         // Inside the keo app there is no server to register with: the identity
         // is made on this device (LocalIdentity), without a handle.
         this._isLocal = lively.identity.localIdentity.isAvailable();
-        if (this._isLocal) return this.buildLocalForm(content);
+        // In the keo app the first thing is the backup folder (BackupStep), then the form below.
+        if (this._isLocal) return lively.identity.BackupStep.start(this);
 
         var pad = 14;
         var y = pad;
@@ -335,7 +337,8 @@ module("lively.identity.RegisterDialog")
         cancelBtn.name = "registerCancelBtn";
         content.addMorph(cancelBtn);
         paintButton(cancelBtn, "rgb(214,214,214)", 1, 5, null);
-        lively.bindings.connect(cancelBtn, "fire", self, "goBack");
+        // Back from the form goes back to the backup folder step, which is where the flow began
+        lively.bindings.connect(cancelBtn, "fire", self, "_bkBackToFolder");
 
         this._isAddDevice = false;
         this.setTitle("Create identity");
@@ -401,6 +404,28 @@ module("lively.identity.RegisterDialog")
         });
       },
 
+      // ─── the backup step's buttons (BackupStep draws the steps; these are what its buttons call) ───
+
+      _bkPick: function _bkPick() { lively.identity.BackupStep.pick(this); },
+      _bkSkip: function _bkSkip() { lively.identity.BackupStep.showSkip(this); },
+      _bkBackToFolder: function _bkBackToFolder() { lively.identity.BackupStep.showFolder(this); },
+      _bkContinue: function _bkContinue() {
+        var st = lively.identity.BackupStep.state(this);
+        if (!st.folder || st.busy) return;
+        this._backupMode = "folder";
+        lively.identity.BackupStep.showCreate(this);
+      },
+      _bkDownload: function _bkDownload() { this._backupMode = "download"; lively.identity.BackupStep.showCreate(this); },
+      _bkSkipAnyway: function _bkSkipAnyway() { this._backupMode = "skip"; lively.identity.BackupStep.showCreate(this); },
+      // Continue on the last step: open the new identity's page when the shell started its session, otherwise only close the window
+      _bkFinish: function _bkFinish() {
+        var self = this;
+        if (!this._bkEnter) return this.remove();
+        lively.identity.localIdentity.go("enter", undefined, function (goErr) {
+          if (goErr) lively.identity.BackupStep.showDone(self, self._bkId, false, "Created, but could not open the page: " + (goErr.message || goErr));
+        });
+      },
+
       // ─── local creation (keo app) ───────────────────────────────────────────────
 
       // Asks the shell to make the identity (two passkey prompts: create the
@@ -423,17 +448,13 @@ module("lively.identity.RegisterDialog")
               if (btn) btn.setActive(true);
               return self.setStatus("Could not create the identity: " + (err.message || err), true);
             }
-            self.setStatus(
-              "Created " + id.label + " (" + lively.identity.localIdentity.shortDid(id.did) + ") on this device." +
-              (id.notRecoverable ? " Not recoverable yet: add a second passkey later." : "")
-            );
             // the session returned is whoever is signed in now: only enter when that is the identity just made
-            if (id.session && id.session.did === id.did) {
-              lively.identity.localIdentity.go("enter", undefined, function (goErr) {
-                if (goErr) self.setStatus("Created, but could not open the page: " + (goErr.message || goErr), true);
-              });
-            }
-          });
+            var entering = !!(id.session && id.session.did === id.did);
+            // The window says what was made and whether the first backup copy was saved, and Continue opens the page. A window that was closed meanwhile
+            // cannot say it, so the page opens at once, as it did before the backup step existed.
+            if (self.world()) return lively.identity.BackupStep.showDone(self, id, entering);
+            if (entering) lively.identity.localIdentity.go("enter", undefined, function () {});
+          }, { backup: self._backupMode });
         });
       },
 
