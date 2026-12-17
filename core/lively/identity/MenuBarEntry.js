@@ -391,12 +391,14 @@ module("lively.identity.MenuBarEntry")
         var right = panel ? panel.getPosition().x + panel.getExtent().x : vb.right() - 12;
         var base = call ? call.getPosition().y : keys ? keys.getPosition().y : (panel ? panel.getPosition().y : vb.bottom() - 12);
         box.setPosition(lively.pt(right - W, base - H - 8));
+        if (this._placeBackupToast) this._placeBackupToast();
       },
 
       hideLeftToast: function () {
         var t = this._leftToast;
         this._leftToast = null;
         if (t && t.owner) t.remove();
+        if (this._placeBackupToast) this._placeBackupToast();
       },
 
       // what the shell says: the first cluster it lists is shown, the box left alone while it is still the same set of people (and while it is saying the key was not made)
@@ -432,6 +434,144 @@ module("lively.identity.MenuBarEntry")
         if (this._leftTimer) clearInterval(this._leftTimer);
         this._leftTimer = null;
         this.hideLeftToast();
+      },
+    });
+
+    // A BACKUP COPY IS OWED (a local identity whose log grew since the last copy in its backup folder, or that has no copy there yet), told the way the others are: a box above
+    // the left box (or the call box, the keys box, the presence panel), with a green "Back up now" and a grey "Later". The shell works out whether a copy is owed
+    // (localIdentity.backupNotice: reads what it keeps, asks nothing) and says it in its own sentence, so this box holds no rule of its own. "Back up now" ASKS the shell, which puts
+    // its question to the person (and, when the browser wants the OK to write to the folder again, the OK is that click) and then writes one copy; an answer of "no" or a refusal is
+    // said in the box in the shell's words and the box stays. "Later" hides this sentence for this session; a different sentence shows it again. Nothing is shown when no folder
+    // is chosen (a person who skipped it was told what that means when they chose to).
+    Object.extend(lively.identity.MenuBarEntry, {
+      BACKUP_POLL_MS: 30000,
+      _backupTimer: null,
+      _backupToast: null,
+      _backupLater: null,
+
+      showBackupToast: function (c) {
+        var world = lively.morphic.World.current();
+        if (!world) return;
+        this.hideBackupToast();
+        var W = 340, H = 112;
+        var box = new lively.morphic.Box(lively.rect(0, 0, W, H));
+        box.name = "BackupToast";
+        box.isEpiMorph = true;
+        box._text = c.text;
+        box.applyStyle({ fill: Color.rgb(255, 247, 230), borderRadius: 12, borderWidth: 1, borderColor: Color.rgb(238, 205, 140) });
+        box.draggingEnabled = false; box.droppingEnabled = false; box.grabbingEnabled = false;
+
+        var icon = new lively.morphic.Text(lively.rect(8, 40, 28, 28), "backup");
+        icon.applyStyle({ allowInput: false, selectable: false, clipMode: "hidden", fontFamily: "'Material Symbols Rounded'", fontSize: 15, align: "center",
+          whiteSpaceHandling: "pre", padding: lively.Rectangle.inset(0, 0, 0, 0), textColor: Color.rgb(176, 106, 0), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+        icon.eventsAreIgnored = true;
+        box.addMorph(icon);
+
+        var say = function (str, y, h, pt, rgb, bold, name) {
+          var t = new lively.morphic.Text(lively.rect(40, y, W - 40 - 104, h), str);
+          t.applyStyle({ allowInput: false, selectable: false, fontSize: pt, textColor: Color.rgb(rgb[0], rgb[1], rgb[2]),
+            fontWeight: bold ? "bold" : "normal", fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+          t.eventsAreIgnored = true;
+          t.name = name;
+          box.addMorph(t);
+          return t;
+        };
+        say("Your backup is out of date", 10, 20, 11, [30, 30, 30], true, "backupToastTitle");
+        say(c.text, 32, 72, 10, [90, 90, 98], false, "backupToastText");
+
+        var button = function (label, y, name, green) {
+          var b = new lively.morphic.Button(lively.rect(W - 12 - 80, y, 80, 26), label);
+          var fill = green ? Color.rgb(0x2f, 0x9e, 0x5b) : Color.rgb(0x6b, 0x70, 0x80);
+          b.applyStyle({ fill: fill, borderColor: fill, borderRadius: 13, fontSize: 12, textColor: Color.white, borderWidth: 1 });
+          b.setAppearanceStylingMode(false);
+          b.setBorderStylingMode(false);
+          b.name = name;
+          box.addMorph(b);
+          var shape = b.label && b.label.renderContext().shapeNode;
+          if (shape) { shape.style.color = "#fff"; var kids = shape.querySelectorAll("*"); for (var i = 0; i < kids.length; i++) kids[i].style.color = "#fff"; }
+          return b;
+        };
+        var now = button("Back up now", 18, "backupToastNow", true), later = button("Later", 56, "backupToastLater", false);
+        now.addScript(function doAction() {
+          var NS = lively.identity.MenuBarEntry, t = NS._backupToast;
+          if (!t || t._asking || !lively.identity.localIdentity) return;
+          var text = t.get("backupToastText");
+          t._asking = true;
+          text.textString = "Waiting for your answer.";
+          lively.identity.localIdentity.backupNow(function (err, r) {
+            t._asking = false;
+            if (NS._backupToast !== t) return;
+            if (err) { text.textString = err.message || String(err); return; }
+            NS.hideBackupToast();
+            setTimeout(function () { NS.refreshBackup(); }, 1000);
+          });
+        });
+        lively.bindings.connect(now, "fire", now, "doAction");
+        later.addScript(function doAction() {
+          var NS = lively.identity.MenuBarEntry, t = NS._backupToast;
+          if (!t) return;
+          NS._backupLater = t._text;
+          setTimeout(function () { if (NS._backupToast === t) NS.hideBackupToast(); }, 0);
+        });
+        lively.bindings.connect(later, "fire", later, "doAction");
+
+        world.addMorph(box);
+        box.enableFixedPositioning();
+        this._backupToast = box;
+        this._placeBackupToast();
+      },
+
+      // Above the left box when there is one, else above the call box, else the keys box, else the presence panel, right edges together; with no panel, the lower right corner.
+      _placeBackupToast: function () {
+        var box = this._backupToast, world = lively.morphic.World.current();
+        if (!box || !world || !box.owner) return;
+        var W = box.getExtent().x, H = box.getExtent().y;
+        var P = lively.identity.AmbientPresencePanel, panel = P && P._panel && P._panel.world() ? P._panel : null, vb = world.visibleBounds();
+        var up = function (m) { return m && m.owner ? m : null; };
+        var above = up(this._leftToast) || up(this._callToast) || up(this._keysToast);
+        var right = panel ? panel.getPosition().x + panel.getExtent().x : vb.right() - 12;
+        var base = above ? above.getPosition().y : (panel ? panel.getPosition().y : vb.bottom() - 12);
+        box.setPosition(lively.pt(right - W, base - H - 8));
+      },
+
+      hideBackupToast: function () {
+        var t = this._backupToast;
+        this._backupToast = null;
+        if (t && t.owner) t.remove();
+      },
+
+      // what the shell says: shown while a copy is owed, the box left alone while the sentence is the same (and while it is asking), taken away once nothing is owed
+      setBackup: function (r) {
+        var t = this._backupToast;
+        if (!r || r.show !== true || typeof r.text !== "string" || !r.text) { this.hideBackupToast(); return; }
+        if (this._backupLater === r.text) { this.hideBackupToast(); return; }
+        if (t && (t._asking || t._text === r.text)) return;
+        this.showBackupToast(r);
+      },
+
+      refreshBackup: function () {
+        var self = this, did = lively.identity && lively.identity.did;
+        var user = did && did.isLoggedIn() && did.currentUser();
+        if (!user || !user.local || !lively.identity.localIdentity || !lively.identity.localIdentity.isAvailable() || !lively.identity.localIdentity.backupNotice) return;
+        lively.identity.localIdentity.backupNotice(function (err, r) {
+          // a sign-out while the question was out must not bring the box back; a read that fails keeps what is shown
+          if (err || !r || !did.isLoggedIn()) return;
+          self.setBackup(r);
+        });
+      },
+
+      startBackup: function () {
+        var self = this;
+        if (this._backupTimer) return;
+        this._backupTimer = setInterval(function () { if (!document.hidden) self.refreshBackup(); }, this.BACKUP_POLL_MS);
+        this.refreshBackup();
+      },
+
+      stopBackup: function () {
+        if (this._backupTimer) clearInterval(this._backupTimer);
+        this._backupTimer = null;
+        this._backupLater = null;
+        this.hideBackupToast();
       },
     });
 
@@ -894,6 +1034,8 @@ module("lively.identity.MenuBarEntry")
           else lively.identity.MenuBarEntry.stopCalls();
           if (loggedIn && user.local) lively.identity.MenuBarEntry.startLeft();
           else lively.identity.MenuBarEntry.stopLeft();
+          if (loggedIn && user.local) lively.identity.MenuBarEntry.startBackup();
+          else lively.identity.MenuBarEntry.stopBackup();
         },
 
         // A small red dot on the entry's top-right corner while there are

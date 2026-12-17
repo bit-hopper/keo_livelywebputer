@@ -53,6 +53,20 @@ module("lively.identity.LocalIdentity")
         this._run("backup.pick", {}, CEREMONY_TIMEOUT_MS, thenDo);
       },
 
+      // Whether a backup copy of the signed-in identity is owed, for the notice above the presence panel. Reads what the shell knows and asks nothing of the person or the
+      // authenticator: { show, text, needsOk, folder }. `show` is true only when a folder is chosen and a copy is owed (a device was linked since the last copy, or no copy is
+      // there yet); `text` is the shell's sentence for it, `needsOk` that the browser wants the person's OK to write to the folder again, `folder` its NAME. Never a path, a handle
+      // or a DID.
+      backupNotice: function backupNotice(thenDo) {
+        this._run("backup.notice", {}, 30000, thenDo);
+      },
+
+      // Back up now: the shell puts its own question to the person (naming the folder, and saying so when the browser will first ask for the OK to write there again) and after a
+      // "yes" writes one more copy, even when nothing changed. Answers { folder, name, events } or an error whose message is a sentence (a "no" too). The ceremony's timeout applies.
+      backupNow: function backupNow(thenDo) {
+        this._run("backup.now", {}, CEREMONY_TIMEOUT_MS, thenDo);
+      },
+
       list: function list(thenDo) {
         this._run("identity.list", {}, 30000, thenDo);
       },
