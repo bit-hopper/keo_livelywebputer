@@ -67,6 +67,47 @@ module("lively.identity.LocalIdentity")
         this._run("backup.now", {}, CEREMONY_TIMEOUT_MS, thenDo);
       },
 
+      // ─── the Backup tab of the Settings window (kernel BackupTab) ──────────────────────────────────────────────────────────────────────────────────────
+      // All of them are about the identity that is signed in. The world gets sentences, times, counts, a folder NAME and the names of this identity's own copy files; never a handle,
+      // a path, a DID or a file's contents. None asks the passkey.
+      // What the tab draws: { kind, folder, lastCopy, count, more, copies: [{ name, at, dayOnly, bytes }], text, downloadedAt }. kind is "none" (no folder chosen), "needsOk"
+      // (the browser wants the person's OK to use the folder again), "unreachable" (the folder cannot be reached), "owed" (a copy is owed; `text` is the shell's sentence) or "ok".
+      backupOverview: function backupOverview(thenDo) {
+        this._run("backup.overview", {}, 30000, thenDo);
+      },
+      // The shell asks its own question, then the browser for its OK to use the folder again. Answers { folder, lost }.
+      backupAllow: function backupAllow(thenDo) {
+        this._run("backup.allow", {}, CEREMONY_TIMEOUT_MS, thenDo);
+      },
+      // One of this identity's copies in the folder, to the browser's downloads (after the shell's question). Answers { name, folder }.
+      backupDownload: function backupDownload(name, thenDo) {
+        this._run("backup.download", { name: name }, CEREMONY_TIMEOUT_MS, thenDo);
+      },
+      // A fresh backup file made now, to the browser's downloads (after the shell's question; no folder is needed). Answers { name }.
+      backupFile: function backupFile(thenDo) {
+        this._run("backup.file", {}, CEREMONY_TIMEOUT_MS, thenDo);
+      },
+
+      // ─── bringing an identity back from a backup (kernel RestoreDialog; shell/keo-restore.js) ───────────────────────────────────────────────────────────
+      // The shell keeps the files it read and hands the world opaque ids; the world never holds a file's text or a DID.
+      // source "folder" or "file": the shell's question, then the browser's chooser. Answers { source, folder, file, groups: [{ label, copies: [{ id, madeAt, events, bytes, name }] }],
+      // refused: [{ name, error }], more }.
+      restorePick: function restorePick(source, thenDo) {
+        this._run("restore.pick", { source: source }, CEREMONY_TIMEOUT_MS, thenDo);
+      },
+      // What one copy is, before anything is asked of the passkey: { label, createdAt, madeAt, events, alreadyHere, problem, words (a list of eight), folder }.
+      restorePreview: function restorePreview(id, thenDo) {
+        this._run("restore.preview", { id: id }, 30000, thenDo);
+      },
+      // The shell's question, then the passkey ONCE. Answers { label, events, folder, adopted }. Does not sign in.
+      restoreRun: function restoreRun(id, thenDo) {
+        this._run("restore.run", { id: id }, CEREMONY_TIMEOUT_MS, thenDo);
+      },
+      // Lets the shell let go of the files it read (the person went back or closed the window).
+      restoreForget: function restoreForget(thenDo) {
+        this._run("restore.forget", {}, 30000, thenDo || function () {});
+      },
+
       list: function list(thenDo) {
         this._run("identity.list", {}, 30000, thenDo);
       },

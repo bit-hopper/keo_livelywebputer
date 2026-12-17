@@ -308,6 +308,23 @@ module("lively.identity.LoginDialog")
           paintButton(linkBtn, "rgb(214,214,214)", 1, 5, null);
           lively.bindings.connect(linkBtn, "fire", self, "openLink");
           y += 30;
+          // For a webputer whose stored data was lost while the identity's backup survives: a short walk (RestoreDialog) that puts the identity back. Green when there is
+          // no identity here (it is then the likeliest way on), plain otherwise. It does not sign in.
+          var restoreBtn = new lively.morphic.Button(lively.rect(pad, y, w, 24), "Restore from a backup ...");
+          restoreBtn.name = "restoreBackupBtn";
+          content.addMorph(restoreBtn);
+          if (!err && list && list.length === 0) {
+            restoreBtn.applyStyle({ borderColor: Color.rgb(47, 158, 91), borderWidth: 1, borderRadius: 5, fill: Color.rgb(47, 158, 91) });
+            if (restoreBtn.label) restoreBtn.label.setTextColor(Color.white);
+            (function () {
+              var node = restoreBtn.renderContext && restoreBtn.renderContext().shapeNode;
+              if (node) { node.style.borderColor = "rgb(47,158,91)"; node.style.borderWidth = "1px"; node.style.borderRadius = "5px"; node.style.background = "rgb(47,158,91)"; }
+              var ln = restoreBtn.label && restoreBtn.label.renderContext && restoreBtn.label.renderContext().shapeNode;
+              if (ln) { ln.style.color = "#fff"; ln.style.fontWeight = "bold"; Array.prototype.forEach.call(ln.querySelectorAll("*"), function (c) { c.style.color = "#fff"; c.style.fontWeight = "bold"; }); }
+            }).delay(0);
+          } else paintButton(restoreBtn, "rgb(214,214,214)", 1, 5, null);
+          lively.bindings.connect(restoreBtn, "fire", self, "openRestore");
+          y += 30;
         }
 
         y += 2;
@@ -364,6 +381,14 @@ module("lively.identity.LoginDialog")
         var self = this;
         lively.identity.localIdentity.enrollOpen("new", function (err) {
           if (err) self.setStatus(err.message || String(err), true);
+        });
+      },
+
+      // The sign-in window gives way to the restore window; its first step takes the person back here.
+      openRestore: function openRestore() {
+        this.remove();
+        lively.require("lively.identity.RestoreDialog").toRun(function () {
+          lively.BuildSpec("lively.identity.RestoreDialog").createMorph().openInWorldCenter();
         });
       },
 

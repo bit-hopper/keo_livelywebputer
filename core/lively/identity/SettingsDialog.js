@@ -8,6 +8,8 @@
  *
  *   Account  — handle, DID, home instance, devices (from the DID document),
  *              sign out
+ *   Backup   — (a local identity only, second pill) whether the identity's backup is in good order, where the copies go, the copies in the folder with a Download
+ *              button each, Back up now (BackupTab.js)
  *   Privacy  — block list
  *   Feeds    — subscribed RSS feeds
  *   Connected — game-store accounts linked to this profile:
@@ -28,7 +30,7 @@
  * the two never act on a stale copy.
  *
  * Open: lively.identity.SettingsDialog.open(tab, notice)
- *   tab: "account" (default), "privacy", "feeds", "security", "connected" or "delete"
+ *   tab: "account" (default), "backup" (a local identity), "privacy", "feeds", "security", "connected" or "delete"
  *   notice: optional { ok: bool, text } shown at the top of the Connected tab
  *           (the result of a connect attempt that just returned)
  *
@@ -42,6 +44,7 @@ module("lively.identity.SettingsDialog")
     "lively.identity.WebKey",
     "lively.identity.MenuBarEntry",
     "lively.identity.KeoReader",
+    "lively.identity.BackupTab",
     "lively.persistence.BuildSpec",
     "lively.morphic.Complete",
   )
@@ -100,7 +103,7 @@ module("lively.identity.SettingsDialog")
       },
 
       load: function load(tab) {
-        this._tab = (tab === "privacy" || tab === "feeds" || tab === "security" || tab === "connected" || tab === "delete") ? tab : "account";
+        this._tab = (tab === "privacy" || tab === "feeds" || tab === "security" || tab === "connected" || tab === "delete" || tab === "backup") ? tab : "account";
         this._enterTab();
       },
 
@@ -118,6 +121,10 @@ module("lively.identity.SettingsDialog")
           this._loadSummary();
         } else if (tab === "security") {
           this._render();
+        } else if (tab === "backup") {
+          lively.identity.BackupTab.state(this).note = null;      // what the last press said belongs to that visit, not to this one
+          this._render();
+          lively.identity.BackupTab.load(this);
         } else if (tab === "connected") {
           this._render();
           this._loadLinked();
@@ -344,13 +351,11 @@ module("lively.identity.SettingsDialog")
           lively.bindings.connect(tb, "fire", tb, "doAction");
           content.addMorph(tb);
         }
-        // Six tabs across the 498px content width: 78px each, 6px apart.
-        addTabButton("Account", "account", MARGIN, 78);
-        addTabButton("Privacy", "privacy", MARGIN + 84, 78);
-        addTabButton("Feeds", "feeds", MARGIN + 168, 78);
-        addTabButton("Security", "security", MARGIN + 252, 78);
-        addTabButton("Connected", "connected", MARGIN + 336, 78);
-        addTabButton("Delete", "delete", MARGIN + 420, 78);
+        // The tabs across the 498px content width, 6px apart: six at 78px each; a local identity has a Backup tab after Account, so seven at 66px each.
+        var tabList = [["Account", "account"], ["Privacy", "privacy"], ["Feeds", "feeds"], ["Security", "security"], ["Connected", "connected"], ["Delete", "delete"]];
+        if (user && user.local) tabList.splice(1, 0, ["Backup", "backup"]);
+        var tabW = Math.floor((ew - 6 * (tabList.length - 1)) / tabList.length);
+        tabList.forEach(function (t, i) { addTabButton(t[0], t[1], MARGIN + i * (tabW + 6), tabW); });
         y += 28 + 22;
 
         if (!user || !user.handle) {
@@ -419,6 +424,11 @@ module("lively.identity.SettingsDialog")
           sectionLabel("Session");
           actionButton(MARGIN, y, BTN_W, "Sign out", "danger", "_signOut", null);
           y += 36;
+
+        } else if (tab === "backup" && user.local) {
+
+          // ── Backup tab (BackupTab.js) ─────────────────────────────────────
+          y = lively.identity.BackupTab.render(this, content, y);
 
         } else if (tab === "delete") {
 
@@ -710,6 +720,11 @@ module("lively.identity.SettingsDialog")
         this._notice = null;
         this._tab = tab;
         this._enterTab();
+      },
+
+      // The Backup tab's buttons (BackupTab.js) call this with { act, arg }.
+      _bkPress: function _bkPress(p) {
+        lively.identity.BackupTab.press(this, p);
       },
 
       // A failed action puts its button back.
