@@ -361,7 +361,10 @@ module("lively.identity.SkyWidget")
           var standardOffsetHours = -Math.max(janOffset, julOffset) / 60;
           self._onLocated(40, standardOffsetHours * 15);
         };
-        if (!navigator.geolocation) return fallback();
+        // A page that offers its own "use my location" button (the start page's map) opens this with
+        // { locate: false }, so the browser's location question is asked once, when that button is
+        // pressed, and not also here at load.
+        if (this._noAsk || !navigator.geolocation) return fallback();
         navigator.geolocation.getCurrentPosition(function (pos) {
           self._onLocated(pos.coords.latitude, pos.coords.longitude);
         }, fallback, { timeout: 8000, maximumAge: 600000 });
@@ -403,8 +406,9 @@ module("lively.identity.SkyWidget")
     // ─── class-side entry point ─────────────────────────────────────────────────
 
     lively.identity.SkyWidget = {
-      open: function (containerEl) {
+      open: function (containerEl, options) {
         var controller = new lively.identity.SkyWidgetController();
+        controller._noAsk = !!(options && options.locate === false);
         controller.buildInto(containerEl);
         return controller;
       },
