@@ -762,6 +762,8 @@ module("lively.identity.MenuBarEntry")
               ["My homestar",        function () { self.openMyHomestar(); }],
               ["My worlds",          function () { self.openMyWorlds(); }],
               ["My files",           function () { self.openMyFiles(); }],
+              ["Wiki",               function () { self.openWiki(); }],
+              ["Diary",              function () { self.openDiary(); }],
               ["Messages",           function () { self.openMessages(); }],
               ["Connect a device ...", function () { self.openPeerDialog(); }],
             ].concat(lively.identity.localIdentity && lively.identity.localIdentity.phoneReady
@@ -938,6 +940,28 @@ module("lively.identity.MenuBarEntry")
         openMyFiles: function openMyFiles() {
           lively.require("lively.identity.MyFilesBrowser").toRun(function () {
             lively.identity.MyFilesBrowser.open();       // finds the open one and brings it forward, or opens a new one
+          });
+        },
+
+        // The person's wiki (a local identity): goes to the index of their pages, a world of its own, as the "Wiki page" card of My worlds'
+        // Create picker does, but without asking for a new page. What was typed in a page that is open is saved first (the shell waits for
+        // it), and a move that cannot save it stops, with the reason in the status line.
+        openWiki: function openWiki() {
+          lively.identity.localIdentity.wikiIndexGo({}, function (err) {
+            if (err) $world.setStatusMessage(err.message || String(err), Color.red, 5);
+          });
+        },
+
+        // The same as picking Diary in My worlds' Create picker (Template, then Diary): My worlds opens on the form that asks for the new
+        // Diary world's name, and "Back" there leads to the template list as it does from the picker. The window's first list of worlds
+        // arrives later and is dropped when the list is not what the window shows (WorldsBrowser.loadLocal), so it does not draw over the form.
+        // One window at a time, like openMyWorlds: an open one is brought forward and shows the form.
+        openDiary: function openDiary() {
+          lively.require("lively.identity.WorldsBrowser").toRun(function () {
+            var win = $world.submorphs.filter(function (m) { return m.name === "WorldsBrowser"; })[0];
+            if (win) win.comeForward();
+            else win = lively.BuildSpec("lively.identity.WorldsBrowser").createMorph().openInWorldCenter();
+            if (win && win.showCreateForm) win.showCreateForm("diary");
           });
         },
 
