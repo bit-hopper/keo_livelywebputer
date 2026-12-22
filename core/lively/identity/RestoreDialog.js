@@ -119,7 +119,7 @@ module("lively.identity.RestoreDialog")
         var note = NS.noteOf(st);
         if (note) y = NS.noteTone(content, y, note, "rsNote");
         y = B.para(content, y, "keo has to ask again where the folder is: its note of where it was lived in the browser's stored data, the same place your identity was.", { pt: 8, lh: SMALL, color: C.muted, name: "rsSmall1" }) + 2;
-        y = B.para(content, y, "A restore asks for your passkey once.", { pt: 8, lh: SMALL, color: C.muted, name: "rsSmall2" }) + 2;
+        y = B.para(content, y, "A restore asks for your passkey once (twice for an identity with quantum-safe keys).", { pt: 8, lh: SMALL, color: C.muted, name: "rsSmall2" }) + 2;
         y = NS.lostNote(content, y);
         y += 2;
         NS.btn(dlg, content, "Back", "rsBack", PAD, y, 80, busy ? "off" : "plain", "back");
@@ -236,7 +236,7 @@ module("lively.identity.RestoreDialog")
             y = B.para(content, y, "Check these eight words against another copy of this identity, if you have one:", { pt: 9, color: C.text, name: "rsWordsLead" }) + 2;
             y = B.para(content, y, p.words.join("  ·  "), { pt: 10, bold: true, color: C.strong, name: "rsWords" }) + 6;
           }
-          y = B.para(content, y, "Your passkey will be asked once. keo makes a new key for this webputer and records it in the identity's history. Your old keys stay listed there.", { pt: 8, lh: SMALL, color: C.muted, name: "rsPasskey" }) + 4;
+          y = B.para(content, y, "Your passkey will be asked once (twice for an identity with quantum-safe keys). keo makes a new key for this webputer and records it in the identity's history. Your old keys stay listed there.", { pt: 8, lh: SMALL, color: C.muted, name: "rsPasskey" }) + 4;
         }
         var note = NS.noteOf(st);
         if (note) y = NS.noteTone(content, y, note, "rsNote");

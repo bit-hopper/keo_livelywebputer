@@ -290,12 +290,12 @@ module("lively.identity.WebIDDialog")
         lively.bindings.connect(claim, "fire", claim, "doAction");
         if (self._busy) claim.setActive(false);
 
-        pane.addMorph(self._txt("You are asked once more before anything is sent. Your passkey is asked once, to vouch for this device to the host.", 12, y0 + 78, pw - 24, 32, 10, 120, 120, 120, false));
+        pane.addMorph(self._txt("You are asked once more before anything is sent. Your passkey is asked once (twice if your identity has quantum-safe keys), to vouch for this device to the host.", 12, y0 + 78, pw - 24, 32, 10, 120, 120, 120, false));
 
         // how to move one: only worth saying when there is a webID to move
         var moveHint = rows > 0;
         if (moveHint) {
-          var mh = self._txt("To move a webID to another host, type that host above (and a new name if you want one) and press Move on its row. You are asked once, then your passkey up to twice.", 12, y0 + 114, pw - 24, 32, 10, 120, 120, 120, false);
+          var mh = self._txt("To move a webID to another host, type that host above (and a new name if you want one) and press Move on its row. You are asked once, then your passkey up to twice (up to four times if your identity has quantum-safe keys).", 12, y0 + 114, pw - 24, 32, 10, 120, 120, 120, false);
           mh.name = "webidMoveHint";
           pane.addMorph(mh);
         }
