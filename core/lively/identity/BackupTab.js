@@ -100,8 +100,8 @@ module("lively.identity.BackupTab")
         if (o.btn) NS.button(dlg, content, MARGIN + W - BTN_W, y, BTN_W, o.btn.text, "plain", o.btn.act, o.btn.arg, o.btn.name);
         return y + 30;
       },
-      // A button in the Settings window's own shape (24 high, radius 8). kind: main (green, white words), plain (grey), off (grey, words faded, takes no press).
-      button: function button(dlg, content, x, y, w, text, kind, act, arg, name) {
+      // A button in the Settings window's own shape (24 high, radius 8). kind: main (green, white words), plain (grey), off (grey, words faded, takes no press). `slot` names the dialog method a press calls ({ act, arg }); it is the Backup tab's own unless another section (PqKeysSection) passes its own.
+      button: function button(dlg, content, x, y, w, text, kind, act, arg, name, slot) {
         var b = new lively.morphic.Button(lively.rect(x, y, w, 24), text);
         if (name) b.name = name;
         content.addMorph(b);
@@ -123,7 +123,7 @@ module("lively.identity.BackupTab")
         if (off) b.setActive(false);
         else {
           b._bkAct = act; b._bkArg = arg;
-          lively.bindings.connect(b, "fire", dlg, "_bkPress", { converter: function () { return { act: this.sourceObj._bkAct, arg: this.sourceObj._bkArg }; } });
+          lively.bindings.connect(b, "fire", dlg, slot || "_bkPress", { converter: function () { return { act: this.sourceObj._bkAct, arg: this.sourceObj._bkArg }; } });
         }
         return b;
       },

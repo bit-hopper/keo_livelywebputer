@@ -88,6 +88,22 @@ module("lively.identity.LocalIdentity")
         this._run("backup.file", {}, CEREMONY_TIMEOUT_MS, thenDo);
       },
 
+      // ─── the Quantum-safe keys section of the Settings window's Security tab (kernel PqKeysSection) ───────────────────────────────────────────────────
+      // About the identity that is signed in. The world gets words, key versions and yes or no; never a DID, a key, an event or a certificate.
+      // What the section draws: { show, hasKeys, version, mailVersion, act, prompts, severalPasskeys, allUsed, thisDeviceCanSign }. `show` is false while the build has the switch
+      // off (nothing is drawn then). `act` is what a press does: "publishBoth", "publish", "rotate" or null; `prompts` is how many times the passkey will be asked. Asks nothing.
+      pqState: function pqState(thenDo) {
+        this._run("pq.state", {}, 30000, thenDo);
+      },
+      // The shell's question, then the passkey 3 or 4 times. Answers { version, mailVersion, certRenewed, signInAgain, certWhy } or an error whose message is a sentence (a "no" too).
+      pqPublish: function pqPublish(thenDo) {
+        this._run("pq.publish", {}, CEREMONY_TIMEOUT_MS, thenDo);
+      },
+      // The shell's question, then the passkey 3 times. Answers { version, certRenewed, signInAgain, certWhy } or an error whose message is a sentence.
+      pqRotate: function pqRotate(thenDo) {
+        this._run("pq.rotate", {}, CEREMONY_TIMEOUT_MS, thenDo);
+      },
+
       // ─── bringing an identity back from a backup (kernel RestoreDialog; shell/keo-restore.js) ───────────────────────────────────────────────────────────
       // The shell keeps the files it read and hands the world opaque ids; the world never holds a file's text or a DID.
       // source "folder" or "file": the shell's question, then the browser's chooser. Answers { source, folder, file, groups: [{ label, copies: [{ id, madeAt, events, bytes, name }] }],

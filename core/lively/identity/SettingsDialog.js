@@ -8,6 +8,8 @@
  *
  *   Account  — handle, DID, home instance, devices (from the DID document),
  *              sign out
+ *   Security — stay unlocked, and for a local identity the Quantum-safe keys section (PqKeysSection.js): add or replace the identity's quantum-safe keys; not drawn at all
+ *              while the build has the switch off
  *   Backup   — (a local identity only, second pill) whether the identity's backup is in good order, where the copies go, the copies in the folder with a Download
  *              button each, Back up now (BackupTab.js)
  *   Privacy  — block list
@@ -45,6 +47,7 @@ module("lively.identity.SettingsDialog")
     "lively.identity.MenuBarEntry",
     "lively.identity.KeoReader",
     "lively.identity.BackupTab",
+    "lively.identity.PqKeysSection",
     "lively.persistence.BuildSpec",
     "lively.morphic.Complete",
   )
@@ -120,7 +123,10 @@ module("lively.identity.SettingsDialog")
           if (tab === "account" && !this._didDoc) this._loadDidDocument();
           this._loadSummary();
         } else if (tab === "security") {
+          var secUser = lively.identity.did.currentUser();
+          if (secUser && secUser.local) lively.identity.PqKeysSection.state(this).note = null;      // what the last press said belongs to that visit
           this._render();
+          if (secUser && secUser.local) lively.identity.PqKeysSection.load(this);
         } else if (tab === "backup") {
           lively.identity.BackupTab.state(this).note = null;      // what the last press said belongs to that visit, not to this one
           this._render();
@@ -524,6 +530,8 @@ module("lively.identity.SettingsDialog")
             actionButton(MARGIN, y, 150, kvOn ? "Turn off" : "Turn on", kvOn ? "default" : "accent", "_toggleKeepUnlocked", null);
             y += 36;
           }
+          // A local identity: the Quantum-safe keys section (PqKeysSection.js; nothing is drawn while the build has the switch off).
+          if (user.local) y = lively.identity.PqKeysSection.render(this, content, y);
 
         } else if (tab === "connected") {
 
@@ -725,6 +733,11 @@ module("lively.identity.SettingsDialog")
       // The Backup tab's buttons (BackupTab.js) call this with { act, arg }.
       _bkPress: function _bkPress(p) {
         lively.identity.BackupTab.press(this, p);
+      },
+
+      // The Quantum-safe keys section's button (PqKeysSection.js) calls this with { act, arg }.
+      _pqPress: function _pqPress(p) {
+        lively.identity.PqKeysSection.press(this, p);
       },
 
       // A failed action puts its button back.
