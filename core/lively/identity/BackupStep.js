@@ -248,6 +248,10 @@ module("lively.identity.BackupStep")
         else if (b.mode === "skip") y = NS.tone(content, y, "No backup was made. If this browser clears its stored data, this identity is lost for good.", "warn", "bkResult");
         else y = NS.tone(content, y, "No backup was saved. " + (b.error || "") , "bad", "bkResult");
         if (problem) y = NS.tone(content, y + 8, problem, "bad", "bkProblem");
+        // An identity with quantum-safe keys ends creation with a third passkey prompt that signs the session. When it was turned down or failed, the identity is
+        // made and the session works here, but another device refuses it until the person signs in again. The shell says so with `certSigned: false` (it is absent for
+        // an identity with no keys, and true when the prompt was answered). The words do not guess why: the shell's reason is the browser's own text.
+        if (id && id.certSigned === false) y = NS.tone(content, y + 8, "The last passkey step, which signs this session, did not finish. Your identity is made and you are signed in here, but other webputers and signed cards will not accept this session. Sign out and sign in again before you use your identity with others.", "warn", "bkSession");
         y += 14;
         NS.btn(content, "Continue", "bkDoneContinue", PAD + INNER - 96, y, 96, "main", dlg, "_bkFinish");
         dlg._bkEnter = !!enter;
