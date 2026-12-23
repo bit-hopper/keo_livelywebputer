@@ -450,6 +450,19 @@ module("lively.identity.LocalIdentity")
       // A claim or a move that a host holds for the hosts who run it to say yes to comes back as an ERROR whose `name` is "HostPending" and whose message is the
       // sentence to show: nothing was given, so it is information, never "is yours".
       //
+      // ─── publishing the person's page at a webID (shell/shell.js host.publish and host.published; the webIDs window) ───────────────────────────────────
+      //   hostPublish(address)     -> { address, seq, live, same, items, left, sent: { pieces, bytes }, confirmed }   the shell's question first (what goes public, by kind and
+      //                              size, never a value), then at most the host-certificate prompts (none while the session holds one), then ONE signed page and its pictures in pieces.
+      //                              `confirmed` says whether a second plain read of the host showed the page that was sent. A "No" and a host's refusal are errors whose message is a
+      //                              sentence. The call can be long (a big picture over a slow link, and the person's own time at the question), so the ceremony's timeout applies; when
+      //                              even that runs out the shell goes on, and hostPublished says where it has got to.
+      //   hostPublished()          -> [{ address, host, name, seq, live, at, confirmed, sending }]   what THIS DEVICE keeps about the page at each name it holds; no network, no
+      //                              question, no passkey. `seq` is null when it never sent one; `live` false means a send was cut short (pressing Publish carries on); `confirmed` is
+      //                              true, false or null (unknown); `sending` is null or { step: "statement" | "pieces" | "readback", now: "picture" | "banner" | null, pieces,
+      //                              piecesDone, bytes, bytesDone }. It says what this device sent, not what the host serves now.
+      hostPublish: function hostPublish(address, thenDo) { this._run("host.publish", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
+      hostPublished: function hostPublished(thenDo) { this._run("host.published", {}, 30000, thenDo); },
+      //
       // ─── running a host: the people who run a keo-server host (shell/shell.js host.registration, host.known, host.admin.*) ───────
       // Nobody needs a name on a host to run it, so none of this is gated on names; the host says no, in its words, to anybody who does not run it.
       //   hostKnown()              -> [host]   the hosts this device already knows of (where a name is held or a constellation is listed); no network

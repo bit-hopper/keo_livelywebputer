@@ -21,6 +21,12 @@
  * outside its own body is reached through this.* or a fully qualified global, never a module variable (BuildSpec methods are
  * rebuilt from source text and lose their closure).
  *
+ * Publishing: each row also says what this device last sent to that host as the person's page (one line, from the shell's host.published: no network) and has a Publish
+ * pill. A press asks the shell (host.publish), whose own question names what goes public; the window never builds a page, holds a manifest or talks to a host. The call can be
+ * long (the person's own time at the question, then a picture over a slow link), so the window never takes the call's end for the truth: while a press is open, and while the
+ * shell says a send is going on, it reads host.published once a second (a local read) and shows where the send has got to; when the world's own call times out the shell goes on
+ * and the row keeps following it. Nothing is sent by itself: every publication is a press and a question.
+ *
  * Open: lively.identity.WebIDDialog.open({ card })   card = the profile window to refresh after a change (optional)
  */
 
@@ -35,7 +41,7 @@ module("lively.identity.WebIDDialog")
   .toRun(function () {
 
     lively.BuildSpec("lively.identity.WebIDDialog", {
-      _Extent:         lively.pt(600, 420),
+      _Extent:         lively.pt(680, 420),
       _BorderRadius:   10,
       // Fill-frame/mat technique (ProfileCard.js): the window's own fill shows through as the coloured margin.
       _Fill:           Color.rgb(0xCC, 0x00, 0x57),
@@ -47,7 +53,7 @@ module("lively.identity.WebIDDialog")
       name:            "WebIDWindow",
 
       submorphs: [{
-        _Extent:       lively.pt(594, 395),
+        _Extent:       lively.pt(674, 395),
         _Fill:         Color.rgb(255, 255, 255),
         _Position:     lively.pt(3, 22),
         _BorderRadius: 10,
@@ -65,6 +71,11 @@ module("lively.identity.WebIDDialog")
         this._note        = null;      // { kind: 'error' | 'info' | 'ok' | 'busy', text }
         this._draft       = { name: "", host: "" };
         this._card        = null;
+        this._pub         = {};        // what the shell keeps about the page at each name, by address (host.published); empty when the shell cannot say
+        this._pubOk       = false;     // the shell answered host.published, so the page lines and the Publish pills are drawn
+        this._pubAddr     = null;      // the address a Publish press is open for (the question, the passkey, the send)
+        this._late        = null;      // the address whose publish call the world stopped waiting for while the shell went on
+        this._pollId      = null;
         if (this.doNotSerialize && this.doNotSerialize.indexOf("_card") === -1) this.doNotSerialize.push("_card");
         var titleBar = this.makeTitleBar("webIDs", this.getExtent().x);
         this.titleBar = this.addMorph(titleBar);
@@ -101,8 +112,95 @@ module("lively.identity.WebIDDialog")
             self._note = { kind: "error", text: "Could not read your webIDs: " + (err.message || err) };
           } else {
             self._items = Array.isArray(list) ? list : [];
+            // what this device keeps about the page at each name (a local read); a shell without it just gets no page lines
+            lively.identity.localIdentity.hostPublished(function (err2, pubs) {
+              self._pubOk = !err2 && Array.isArray(pubs);
+              self._pub = {};
+              if (self._pubOk) pubs.forEach(function (r) { self._pub[r.address] = r; });
+              self._render();
+            });
+            return;
           }
           self._render();
+        });
+      },
+
+      // ── the page published at a name ─────────────────────────────────────────
+
+      // "today, 21:48", "yesterday, 09:12", "14 Dec 2026, 09:12"
+      _when: function (iso) {
+        var d = new Date(iso);
+        if (isNaN(d.getTime())) return "";
+        var m = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], now = new Date();
+        var two = function (n) { return (n < 10 ? "0" : "") + n; };
+        var day0 = function (x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+        var diff = Math.round((day0(now) - day0(d)) / 86400000);
+        var day = diff === 0 ? "today" : diff === 1 ? "yesterday" : d.getDate() + " " + m[d.getMonth()] + " " + d.getFullYear();
+        return day + ", " + two(d.getHours()) + ":" + two(d.getMinutes());
+      },
+
+      // The line under a name about the page: { icon, rgb, text }. It says what THIS DEVICE sent, never what the host serves now (another device may have sent a newer page).
+      _pageStatus: function (address) {
+        var p = this._pub && this._pub[address];
+        if (p && p.sending) {
+          var s = p.sending, kb = function (n) { return Math.round(n / 1024); };
+          var text = s.step === "readback" ? "Checking what the host shows …"
+            : s.step === "pieces" && s.bytes > 0 ? "Sending your " + (s.now || "picture") + " · " + kb(s.bytesDone) + " of " + Math.max(1, Math.ceil(s.bytes / 1024)) + " KB"
+            : "Sending your page …";
+          return { icon: "cloud_upload", rgb: [90, 90, 98], text: text };
+        }
+        if (!p || p.seq === null) return { icon: "cloud_off", rgb: [140, 140, 148], text: "No page published" };
+        var when = this._when(p.at), tail = when ? " · " + when : "";
+        if (!p.live) return { icon: "cloud_sync", rgb: [170, 130, 20], text: "Not finished · number " + p.seq + tail };
+        if (p.confirmed === false) return { icon: "cloud_queue", rgb: [170, 130, 20], text: "Sent, not read back · number " + p.seq + tail };
+        return { icon: "cloud_done", rgb: [46, 125, 50], text: "Published · number " + p.seq + tail };
+      },
+
+      // Changes the words of the page lines in place (no rebuild: a rebuild every second would swallow a press)
+      _updatePageTexts: function () {
+        var self = this;
+        (function walk(m) {
+          if (m.name === "webidPage" && m._address) { var t = self._pageStatus(m._address).text; if (m.textString !== t) m.textString = t; }
+          (m.submorphs || []).forEach(walk);
+        })(this.targetMorph);
+      },
+
+      _startPoll: function () {
+        var self = this;
+        if (self._pollId) return;
+        self._pollId = setInterval(function () { self._pollTick(); }, 1000);
+      },
+      _stopPoll: function () {
+        if (this._pollId) { clearInterval(this._pollId); this._pollId = null; }
+      },
+      // One look at what the shell says is going on. A full rebuild only when a row's state changed (a send began or ended, a number moved); the progress words change in place.
+      _pollTick: function () {
+        var self = this;
+        if (!self.world()) { self._stopPoll(); return; }
+        if (self._polling) return;
+        self._polling = true;
+        lively.identity.localIdentity.hostPublished(function (err, list) {
+          self._polling = false;
+          if (err || !Array.isArray(list) || !self.world()) return;
+          var before = self._pub || {}, now = {}, running = false, changed = false;
+          list.forEach(function (r) {
+            now[r.address] = r;
+            if (r.sending) running = true;
+            var b = before[r.address];
+            if (!b || !!b.sending !== !!r.sending || b.seq !== r.seq || b.live !== r.live || b.confirmed !== r.confirmed) changed = true;
+          });
+          self._pub = now;
+          // a send the world stopped waiting for has ended: say how it went, from what the shell keeps
+          var late = self._late;
+          if (late && !(now[late] && now[late].sending)) {
+            var r = now[late];
+            self._late = null;
+            self._note = r && r.live ? { kind: r.confirmed === false ? "warn" : "ok", text: "Published number " + r.seq + " at " + late + (r.confirmed === false ? ", but reading it back did not show this page, so keo cannot say that it is." : ".") }
+              : { kind: "warn", text: "The page for " + late + " was not sent in full. Press Publish to try again: what the host already holds is not sent twice." };
+            changed = true;
+          }
+          if (changed) self._render(); else self._updatePageTexts();
+          if (!running && !self._pubAddr && !self._late) self._stopPoll();
         });
       },
 
@@ -195,7 +293,7 @@ module("lively.identity.WebIDDialog")
         var user = lively.identity.did.currentUser();
         var did = (user && user.did) || self._did || "";
         var items = self._items;
-        var ROW_H = 56, ROW_GAP = 8, MAX_ROWS = 3;
+        var pubOk = !!self._pubOk, ROW_H = pubOk ? 72 : 56, ROW_GAP = 8, MAX_ROWS = pubOk ? 2 : 3;
 
         // header: the identity's picture and short DID, as the profile window shows them
         var av = new lively.morphic.Image(lively.rect(12, 14, 36, 36));
@@ -238,12 +336,28 @@ module("lively.identity.WebIDDialog")
             box.addMorph(row);
             var info = self._describe(rec);
             row.addMorph(self._ico("alternate_email", 12, 14, 18, 204, 0, 87));
-            row.addMorph(self._txt(rec.address, 42, 5, rowW - 230, 22, 12, 30, 30, 30, true));
+            var pillY = pubOk ? 23 : 14, pillsW = pubOk ? 312 : 230;
+            row.addMorph(self._txt(rec.address, 42, 5, rowW - pillsW, 22, 12, 30, 30, 30, true));
             row.addMorph(self._ico(info.icon, 42, 28, 14, info.rgb[0], info.rgb[1], info.rgb[2]));
             var wordW = self._textW(info.word, 10, false) + 14;
             row.addMorph(self._txt(info.word, 58, 28, wordW, 18, 10, info.rgb[0], info.rgb[1], info.rgb[2], false));
             if (info.more) row.addMorph(self._txt("· " + info.more, 58 + wordW, 28, 160, 18, 10, 120, 120, 120, false));
-            var leave = self._pill(row, "Leave", rowW - 84, 14, 72, "pink", "webidLeave");
+            if (pubOk) {
+              var pg = self._pageStatus(rec.address);
+              row.addMorph(self._ico(pg.icon, 42, 47, 14, pg.rgb[0], pg.rgb[1], pg.rgb[2]));
+              var pgText = self._txt(pg.text, 58, 47, rowW - 58 - 250, 18, 10, pg.rgb[0], pg.rgb[1], pg.rgb[2], false);
+              pgText.name = "webidPage"; pgText._address = rec.address;
+              row.addMorph(pgText);
+              var pub = self._pill(row, "Publish", rowW - 240, pillY, 72, "pink", "webidPublish");
+              pub._address = rec.address;
+              pub.addScript(function doAction() {
+                var win = lively.identity.WebIDDialog.windowOf(this);
+                if (win) win._doPublish(this._address);
+              });
+              lively.bindings.connect(pub, "fire", pub, "doAction");
+              if (self._busy) pub.setActive(false);
+            }
+            var leave = self._pill(row, "Leave", rowW - 84, pillY, 72, "pink", "webidLeave");
             leave._address = rec.address;
             leave.addScript(function doAction() {
               var win = lively.identity.WebIDDialog.windowOf(this);
@@ -252,7 +366,7 @@ module("lively.identity.WebIDDialog")
             lively.bindings.connect(leave, "fire", leave, "doAction");
             if (self._busy) leave.setActive(false);
             // Move reads the Name and Host boxes below (the host is needed; an empty name keeps the name), so one pair of boxes serves both.
-            var mv = self._pill(row, "Move", rowW - 162, 14, 72, "pink", "webidMove");
+            var mv = self._pill(row, "Move", rowW - 162, pillY, 72, "pink", "webidMove");
             mv._address = rec.address;
             mv.addScript(function doAction() {
               var win = lively.identity.WebIDDialog.windowOf(this);
@@ -282,7 +396,7 @@ module("lively.identity.WebIDDialog")
         at.applyStyle({ align: "center" });
         pane.addMorph(at);
         field("webidHost", 216, 240, self._draft.host);
-        var claim = self._pill(pane, "Claim", 480, y0 + 43, 68, "primary", "webidClaim");
+        var claim = self._pill(pane, "Claim", pw - 114, y0 + 43, 68, "primary", "webidClaim");
         claim.addScript(function doAction() {
           var win = lively.identity.WebIDDialog.windowOf(this);
           if (win) win._doClaim();
@@ -294,16 +408,29 @@ module("lively.identity.WebIDDialog")
 
         // how to move one: only worth saying when there is a webID to move
         var moveHint = rows > 0;
+        var moveHintH = 32;
         if (moveHint) {
-          var mh = self._txt("To move a webID to another host, type that host above (and a new name if you want one) and press Move on its row. You are asked once, then your passkey up to twice (up to four times if your identity has quantum-safe keys).", 12, y0 + 114, pw - 24, 32, 10, 120, 120, 120, false);
+          var moveText = "To move a webID to another host, type that host above (and a new name if you want one) and press Move on its row. You are asked once, then your passkey up to twice (up to four times if your identity has quantum-safe keys).";
+          // (counted from the measured width, as the note is: the sentence wraps to a second or third line in a narrow pane)
+          moveHintH = Math.max(1, Math.ceil(self._textW(moveText, 10, false) / (pw - 24 - 8))) * 15 + 6;
+          var mh = self._txt(moveText, 12, y0 + 114, pw - 24, moveHintH, 10, 120, 120, 120, false);
           mh.name = "webidMoveHint";
           pane.addMorph(mh);
         }
 
+        // what Publish does, said once, only when there is a name to publish at
+        var pubHint = moveHint && pubOk;
+        var pubText = "Publish sends the part of your profile that you set to Anyone to that host, as a signed page. Nothing is sent by itself: you press Publish each time, and the shell asks first. The line under a name shows what this device last sent there. Not finished means it was not sent in full: press Publish again and keo carries on where it stopped.";
+        var pubHintH = pubHint ? Math.max(1, Math.ceil(self._textW(pubText, 10, false) / (pw - 24 - 8))) * 15 + 6 : 0;
+        if (pubHint) {
+          var ph = self._txt(pubText, 12, y0 + 114 + moveHintH + 6, pw - 24, pubHintH, 10, 120, 120, 120, false);
+          ph.name = "webidPublishHint";
+          pane.addMorph(ph);
+        }
         // one line for what just happened (a refusal after a move began can be long: it says the person now holds both names)
         var note = self._note;
         // (a line holds about 72 characters of it; with the Move sentence in the window the Close button sits below the note, not over it)
-        var noteY = y0 + (moveHint ? 150 : 118);
+        var noteY = y0 + (moveHint ? 114 + moveHintH + 6 : 118) + (pubHint ? pubHintH + 6 : 0);
         // (the lines are counted from the measured width, bold for an error, so a long sentence with no webID listed also gets its room)
         var noteText = String((note && note.text) || "");
         var noteBold = !!(note && note.kind === "error");
@@ -312,7 +439,7 @@ module("lively.identity.WebIDDialog")
         var noteH = Math.max(34, noteLines * 19 + 4);
         var noteNeedsRoom = !!noteText && (noteLines > 1 || noteW > pw - 24 - 100);
         if (note && !(items === null && note.kind === "error")) {
-          var rgb = note.kind === "error" ? [204, 0, 87] : note.kind === "ok" ? [46, 125, 50] : [90, 90, 98];
+          var rgb = note.kind === "error" ? [204, 0, 87] : note.kind === "ok" ? [46, 125, 50] : note.kind === "warn" ? [170, 130, 20] : [90, 90, 98];
           var nt = self._txt(note.text, 12, noteY, pw - 24, noteH, 11, rgb[0], rgb[1], rgb[2], note.kind === "error");
           nt.name = "webidNote";
           pane.addMorph(nt);
@@ -325,7 +452,7 @@ module("lively.identity.WebIDDialog")
         var close = self._pill(pane, "Close", pw - 12 - 74, paneH - 38, 74, "pink", "webidClose");
         close.addScript(function doAction() {
           var win = lively.identity.WebIDDialog.windowOf(this);
-          if (win) win.remove();
+          if (win) { win._stopPoll(); win.remove(); }
         });
         lively.bindings.connect(close, "fire", close, "doAction");
       },
@@ -394,6 +521,41 @@ module("lively.identity.WebIDDialog")
             return;
           }
           self._after("You left " + address + ". Nobody else can ever have this name; only you can take it again.");
+        });
+      },
+
+      // Publishing the page at a name: the shell asks its own question (what goes public, by kind and size), then the passkey only when the session holds no certificate for the host,
+      // then sends. The call may outlast the world's wait; the poll shows the send's progress meanwhile and the row is the truth afterwards.
+      _doPublish: function _doPublish(address) {
+        var self = this;
+        if (self._busy || !address) return;
+        self._busy = true;
+        self._pubAddr = address;
+        self._late = null;
+        self._note = { kind: "busy", text: "Waiting for you: keo asks a question first." };
+        self._render();
+        self._startPoll();
+        lively.identity.localIdentity.hostPublish(address, function (err, r) {
+          self._pubAddr = null;
+          self._busy = false;
+          if (err) {
+            var msg = String((err && err.message) || err);
+            if (/timed out/.test(msg)) {
+              // the world stopped waiting; the shell did not: the row follows the send and the note says how it ended
+              self._late = address;
+              self._note = { kind: "info", text: "keo stopped waiting for an answer, but the page is still being sent. The line under the name shows where it has got to." };
+              self._startPoll();
+              self.load();
+              return;
+            }
+            self._note = self._noteFor(err);
+            self.load();
+            return;
+          }
+          var n = r && r.seq;
+          self._note = r && r.confirmed === true ? { kind: "ok", text: "Published number " + n + " at " + address + ". The host showed the same page when keo read it back." }
+            : { kind: "warn", text: "The host said number " + n + " at " + address + " is live, but reading it back did not show this page, so keo cannot say that it is." };
+          self.load();
         });
       },
 
