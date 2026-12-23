@@ -440,6 +440,11 @@ module("lively.identity.LocalIdentity")
       hostClaim: function hostClaim(name, host, thenDo) { this._run("host.claim", { name: name, host: host }, CEREMONY_TIMEOUT_MS, thenDo); },
       hostRelease: function hostRelease(address, thenDo) { this._run("host.release", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
       hostMove: function hostMove(address, name, host, thenDo) { this._run("host.move", { address: address, name: name, host: host }, CEREMONY_TIMEOUT_MS, thenDo); },
+      //   hostForget(host)         -> { host, key, names }   makes this device forget the key it pinned for `host` and its records of the names held there
+      //                              (key: whether a key was held, names: how many records went). Nothing is sent to the host and no passkey is asked; the
+      //                              shell puts a question first that says the next key the host shows will be believed. Only for a host that was reset
+      //                              or lost its key: an error whose `name` is "HostKeyChanged" is the cue that offers it.
+      hostForget: function hostForget(host, thenDo) { this._run("host.forget", { host: host }, CEREMONY_TIMEOUT_MS, thenDo); },
       // A claim or a move that a host holds for the hosts who run it to say yes to comes back as an ERROR whose `name` is "HostPending" and whose message is the
       // sentence to show: nothing was given, so it is information, never "is yours".
       //

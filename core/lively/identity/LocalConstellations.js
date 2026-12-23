@@ -299,7 +299,7 @@ module("lively.identity.LocalConstellations")
         this._dropOpen    = false;
         // the Host screen: what was typed, and what the host said about the one looked at (status, names, admins, cx and copies are each read when their section is first
         // opened; section is the pill that is lit; addText is what was typed in the owner's "add" field)
-        this._host        = { text: "", known: [], host: null, me: null, requests: null, code: "", status: null, names: null, admins: null, cx: null, copies: null, section: "requests", addText: "" };
+        this._host        = { text: "", known: [], keyChanged: null, host: null, me: null, requests: null, code: "", status: null, names: null, admins: null, cx: null, copies: null, section: "requests", addText: "" };
         this._build();
         this._contentLoadStarted = true;
         this._draw();
@@ -905,7 +905,7 @@ module("lively.identity.LocalConstellations")
       // A host that is typed again is a new question: what the last one said belongs to the host it was asked of.
       _clearHostResult: function () {
         var h = this._host;
-        h.host = null; h.me = null; h.requests = null; h.code = "";
+        h.host = null; h.me = null; h.requests = null; h.code = ""; h.keyChanged = null;
         h.status = null; h.names = null; h.admins = null; h.cx = null; h.copies = null; h.section = "requests"; h.addText = "";
       },
 
@@ -959,6 +959,10 @@ module("lively.identity.LocalConstellations")
         var inSection = running;
         var note = this._noteEl(false);
         if (note && !inSection) c.appendChild(note);
+        if (h.keyChanged && !running && this._hostTyped() === h.keyChanged) {
+          c.appendChild(el("div", "lcx-hint", "This device remembers another key for this host. Forget it only if you know the host was reset or lost its key: otherwise somebody else may be answering in its place.", { "data-lcx": "host-forget-hint" }));
+          c.appendChild(this._btn("Forget this host's key", "small", "host-forget", function () { self._doHostForget(h.keyChanged); }));
+        }
         if (h.me && h.host) this._drawHostCard(c);
       },
 
@@ -1480,12 +1484,30 @@ module("lively.identity.LocalConstellations")
         self._drawContent();
         lively.identity.localIdentity.hostAdmin("me", host, {}, function (err, res) {
           self._busy = false;
-          if (err) { self._note = self._noteFor(err); self._draw(); return; }
+          // The host now shows another key than this device pinned (it was reset, or it is not the host it was): the one way on is to forget the old key, offered under the note.
+          if (err) { if (err.name === "HostKeyChanged" && self._hostTyped() === host) h.keyChanged = host; self._note = self._noteFor(err); self._draw(); return; }
           if (self._hostTyped() !== host) { self._drawContent(); return; }     // another host was typed meanwhile: that answer is not about it
           h.host = host;
           h.me = res;
           if (!keepNote) self._note = null;
           if (res && res.role) self._doHostRequests(); else self._drawContent();
+        });
+      },
+
+      // Forget the key this device pinned for a host that was reset. The shell puts its question first (what goes, and that the next key will be believed) and sends nothing
+      // to the host; afterwards the person presses Look again, which pins whatever the host now shows. A Cancel keeps the button, so the person may think again.
+      _doHostForget: function (host) {
+        var self = this, h = this._host;
+        if (self._busy || !host) return;
+        self._busy = true;
+        self._note = { kind: "busy", text: "Waiting for you: keo asks a question first." };
+        self._drawContent();
+        lively.identity.localIdentity.hostForget(host, function (err) {
+          self._busy = false;
+          if (err) { self._note = self._noteFor(err); self._drawContent(); return; }
+          h.keyChanged = null;
+          self._note = { kind: "ok", text: "This device forgot what it kept for " + host + ". Press Look to ask it again." };
+          self._drawContent();
         });
       },
 
