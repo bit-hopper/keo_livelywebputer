@@ -407,14 +407,16 @@ module("lively.identity.LocalIdentity")
       // ─── the identity's own profile (shell/keo-profile.js) ─────────────────────────────────────────────────────
       // The profile window's data (name, pronouns, bio, picture, banner, links, signs, accounts, orbit) is kept on this device by the shell,
       // sealed under the identity, and nothing is sent anywhere. The shell checks every field and refuses what is not one by name.
-      //   profileGet()         -> { payload, created, updated, stored, nameFromWebName, joined }   `payload` always has every field; the name is
+      //   profileGet()         -> { payload, visibility, created, updated, stored, nameFromWebName, joined }   `payload` always has every field; the name is
       //                           the webName until a name is written (nameFromWebName says so). Pictures are data: addresses of small images.
       //                           `joined` is when the identity was made on this device (or null).
       //   profileSet(payload)  -> the same, after the save   `payload` names the fields to change; the others stay as they are.
       //   profileEnvelope()    -> the same profile in the shape a host's profile envelope has ({ objId, did, created, record: { payload } }),
       //                           for the windows written for a host (ProfileCard, UserSpace.getProfile) to read without knowing the difference.
       profileGet: function profileGet(thenDo) { this._run("profile.get", {}, 30000, thenDo); },
-      profileSet: function profileSet(payload, thenDo) { this._run("profile.set", { payload: payload }, 30000, thenDo); },
+      // `who` is optional: { field: "anyone" | "friends" | "orbit" | "private" } for the fields whose choice changes. `visibility` in an answer names every field
+      // (a field never chosen for is "private"); an older shell sends none, and a window that finds none draws no choice.
+      profileSet: function profileSet(payload, thenDo, who) { this._run("profile.set", who ? { payload: payload, who: who } : { payload: payload }, 30000, thenDo); },
       // ─── the identity's own badge row (shell/keo-badges.js) ─────────────────────────────────────────────────────
       // The small tags the home page shows under the name (a place, transit lines, a school, a library, a team), kept on this device by the
       // shell, sealed under the identity. The shell checks the whole list with the rules a host applies and refuses a list that breaks one,
@@ -594,7 +596,7 @@ module("lively.identity.LocalIdentity")
           if (err) return thenDo(err);
           // `created` is what the window's "Joined" line reads: when this identity was made on this device (the profile's own date is
           // `r.created`, which is empty until the first save).
-          thenDo(null, { objId: "profile", did: user && user.did, type: "profile", created: r.joined || r.created, record: { cid: null, payload: r.payload }, state: { name: "profile" } });
+          thenDo(null, { objId: "profile", did: user && user.did, type: "profile", created: r.joined || r.created, record: { cid: null, payload: r.payload, visibility: r.visibility }, state: { name: "profile" } });
         });
       },
 

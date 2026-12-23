@@ -1624,6 +1624,8 @@ module("lively.identity.ProfileCard")
             if (!win) return;
             var env = win._envelope;
             var p   = (env && env.record && env.record.payload) || {};
+            var vis = env && env.record && env.record.visibility;
+            win._editWho = win._local && vis && typeof vis === 'object' ? Object.assign({}, vis) : null;
             win._renderEdit(win._handle, p, win._currentDid);
           });
           lively.bindings.connect(editBtn, 'fire', editBtn, 'doAction');
@@ -1653,12 +1655,13 @@ module("lively.identity.ProfileCard")
         var PINK = Color.rgb(204, 0, 87);
         var ew   = Math.min(pw - 24, 500); // cap form width so inputs don't span the full pane
 
-        function addField(labelText, inputName, value, h) {
+        function addField(labelText, inputName, value, h, whoField, whoShift) {
           var lbl = new lively.morphic.Text(lively.rect(12, y, ew, 16), labelText);
           lbl.applyStyle({ allowInput: false, fontSize: 10,
             textColor: Color.rgb(120, 120, 120),
             fill: Color.rgb(255, 255, 255), borderWidth: 0 });
           pane.addMorph(lbl);
+          if (whoField && self._editWho) lively.identity.ProfileCard.ui.who(pane, [whoField], 12 + ew - 88 - (whoShift || 0), y - 1);
           y += 17;
           var inp = new lively.morphic.Text(
             lively.rect(12, y, ew, h || 24), value || "");
@@ -1716,18 +1719,24 @@ module("lively.identity.ProfileCard")
         addTabButton("Accounts", "accounts", 272);
         if (!self._local) addTabButton("Domain Handle", "domains", 402);
         y += 40;
+        // On this device each field has a who-sees choice (a pill on its label row). Nothing is sent to anyone by choosing: it says what a
+        // later publishing may share.
+        if (self._editWho) {
+          lively.identity.ProfileCard.ui.text(pane, 'The small button on each field says who can see it. Press it to change.', 12, y - 8, ew, 16, 10, 120, 120, 128, false);
+          y += 18;
+        }
 
         if (tab === 'profile') {
 
-        addField("Display name", "pcDisplayName", payload.displayName || "");
-        addField("Pronouns",     "pcPronouns",    payload.pronouns    || "");
+        addField("Display name", "pcDisplayName", payload.displayName || "", undefined, 'displayName');
+        addField("Pronouns",     "pcPronouns",    payload.pronouns    || "", undefined, 'pronouns');
         // Bio is capped at 300 chars. The counter sits on the label row,
         // right-aligned, and is fed by the input's 'textString' signal
         // (fired from Text#onKeyUp); anything past the cap is trimmed
         // there, and again on snapshot/save.
         var bioLblY = y;
         var bioStart = (payload.bio || "").slice(0, 300);
-        addField("Bio",          "pcBio",         bioStart, 88);
+        addField("Bio",          "pcBio",         bioStart, 88, 'bio', 104);
         var bioCounter = new lively.morphic.Text(
           lively.rect(12 + ew - 90, bioLblY, 90, 16), bioStart.length + " / 300");
         bioCounter.applyStyle({ allowInput: false, fontSize: 10, align: 'right',
@@ -1767,6 +1776,7 @@ module("lively.identity.ProfileCard")
           textColor: Color.rgb(120, 120, 120),
           fill: Color.rgb(255, 255, 255), borderWidth: 0 });
         pane.addMorph(wsLbl);
+        if (self._editWho) lively.identity.ProfileCard.ui.who(pane, ['links'], 12 + ew - 88, y - 1);
         y += 20;
         var siteLinks = payload.links || [];
         for (var wi = 0; wi < 3; wi++) {
@@ -1783,7 +1793,7 @@ module("lively.identity.ProfileCard")
 
         // ETH wallet last: the least-used field on this tab.
         y += 8;
-        addField("ETH wallet address", "pcEthAddress", payload.ethAddress || "");
+        addField("ETH wallet address", "pcEthAddress", payload.ethAddress || "", undefined, 'ethAddress');
 
         } else if (tab === 'orbit') {
 
@@ -1841,12 +1851,16 @@ module("lively.identity.ProfileCard")
             socialAccounts: merged.socialAccounts || [],
             orbit:       merged.orbit       || { status: null, spotlights: [] },
           };
-          lively.identity.userSpace.saveProfile(newPayload, function (err) {
+          var done = function (err) {
             if (err) { alert("Save failed: " + err.message); return; }
             win._editMode    = false;
             win._editPayload = null;
+            win._editWho     = null;
             win.loadProfile(win._handle);
-          });
+          };
+          // On this device the choices of who sees each field are saved with the fields, by the same call.
+          if (win._local && win._editWho) lively.identity.localIdentity.profileSet(newPayload, done, win._editWho);
+          else lively.identity.userSpace.saveProfile(newPayload, done);
         });
         lively.bindings.connect(saveBtn, 'fire', saveBtn, 'doAction');
         pane.addMorph(saveBtn);
@@ -1864,6 +1878,7 @@ module("lively.identity.ProfileCard")
           if (!win) return;
           win._editMode    = false;
           win._editPayload = null;
+          win._editWho     = null;
           win.loadProfile(win._handle);
         });
         lively.bindings.connect(cancelBtn, 'fire', cancelBtn, 'doAction');
@@ -1983,6 +1998,7 @@ module("lively.identity.ProfileCard")
           if (pane._win && pane._win._local) {
             var field = inputName === 'pcAvatarUrl' ? 'avatarUrl' : 'bannerUrl';
             ui.text(pane, label.replace(' URL', ''), 12, y, ew, 16, 10, 120, 120, 128, false);
+            if (pane._win._editWho) ui.who(pane, [field], 12 + ew - 88, y - 1);
             y += 18;
             ui.text(pane, value ? 'A picture is set.' : 'No picture yet.', 12, y + 5, ew - 190, 18, 11, 60, 60, 68, false);
             var upL = ui.pill(pane, value ? 'Change' : 'Choose', 12 + ew - 176, y, 84, 26, false, function () {
@@ -2055,6 +2071,7 @@ module("lively.identity.ProfileCard")
 
         y += 4;
         ui.text(pane, 'Astrological signs', 12, y, ew, 16, 10, 120, 120, 128, false);
+        if (pane._win && pane._win._editWho) ui.who(pane, ['sunSign', 'moonSign', 'risingSign'], 12 + ew - 88, y - 1);
         y += 22;
 
         // Each row steps through "Not set" (-1) and the 12 signs, so a
@@ -2117,6 +2134,7 @@ module("lively.identity.ProfileCard")
         ui.text(pane, 'Social accounts', 12, y, ew - 80, 18, 11, 60, 60, 68, true);
         var counter = ui.text(pane, accounts.length + ' / ' + MAX, 12 + ew - 80, y, 80, 18, 10, 140, 140, 148, false);
         counter.applyStyle({ align: 'right' });
+        if (pane._win && pane._win._editWho) ui.who(pane, ['socialAccounts'], 12 + ew - 178, y);
         y += 26;
 
         if (!accounts.length) {
@@ -2233,6 +2251,11 @@ module("lively.identity.ProfileCard")
         function chipW(str) { return Math.ceil(mctx.measureText(str).width) + 28; }
 
         y += 8;
+        if (pane._win && pane._win._editWho) {
+          ui.text(pane, 'Who sees your orbit (status and spotlights)', 12, y + 2, ew - 100, 16, 10, 120, 120, 128, false);
+          ui.who(pane, ['orbit'], 12 + ew - 88, y);
+          y += 28;
+        }
         ui.text(pane, 'Relationship status', 12, y, ew, 18, 11, 60, 60, 68, true);
         y += 20;
         ui.text(pane, 'Shown on your card. Click your pick again to clear it.',
@@ -2494,6 +2517,9 @@ module("lively.identity.ProfileCard")
     // path is the only thing that survives (see CLAUDE.md).
     Object.extend(lively.identity.ProfileCard, {
       PINK: Color.rgb(204, 0, 87),
+      // Who may see a profile field, in the order the pill goes through them (the shell's four choices; a field never chosen for is private).
+      WHO_ORDER: ['private', 'anyone', 'friends', 'orbit'],
+      WHO_TEXT: { anyone: 'Anyone', friends: 'Friends', orbit: 'Orbit', private: 'Only me' },
       ZODIAC: {
         SIGNS:  ['Aries','Taurus','Gemini','Cancer','Leo','Virgo',
                  'Libra','Scorpio','Sagittarius','Capricorn','Aquarius','Pisces'],
@@ -3091,6 +3117,41 @@ module("lively.identity.ProfileCard")
           parent.addMorph(b);
           if (primary) PC.ui.tint(b, 255, 255, 255); else PC.ui.tint(b, 90, 90, 98);
           return b;
+        },
+
+        // The who-sees choice of one profile field (or of a few that go together, such as the three signs), as a small pill on the field's label
+        // row. It shows the choice the window holds (win._editWho) and goes to the next on each press: Only me, Anyone, Friends, Orbit. Save keeps
+        // it; nothing is sent from here. `fields` are payload keys.
+        who: function (parent, fields, x, y) {
+          var PC  = lively.identity.ProfileCard;
+          var win = parent._win;
+          var cur = (win && win._editWho && win._editWho[fields[0]]) || 'private';
+          var b = PC.ui.pill(parent, PC.WHO_TEXT[cur], x, y, 88, 18, false, function () {
+            lively.identity.ProfileCard.ui.whoNext(this);
+          });
+          b._whoFields = fields;
+          PC.ui.whoShow(b, cur);
+          return b;
+        },
+
+        // The pill's words, colour and tooltip for a choice: pink when anything beyond the person is allowed to see the field.
+        whoShow: function (b, choice) {
+          var PC = lively.identity.ProfileCard;
+          b.setLabel(PC.WHO_TEXT[choice]);
+          if (choice === 'private') PC.ui.tint(b, 90, 90, 98); else PC.ui.tint(b, 204, 0, 87);
+          var n = b.renderContext().morphNode;
+          if (n) n.title = 'Who sees this: ' + PC.WHO_TEXT[choice] + '. Press to change.';
+        },
+
+        whoNext: function (b) {
+          var PC   = lively.identity.ProfileCard;
+          var pane = PC.ui.paneOf(b);
+          var win  = pane && pane._win;
+          if (!win || !win._editWho) return;
+          var cur  = win._editWho[b._whoFields[0]] || 'private';
+          var next = PC.WHO_ORDER[(PC.WHO_ORDER.indexOf(cur) + 1) % PC.WHO_ORDER.length];
+          b._whoFields.forEach(function (f) { win._editWho[f] = next; });
+          PC.ui.whoShow(b, next);
         },
 
         // Ask the server to verify btn._domain (or the pending one); shows
