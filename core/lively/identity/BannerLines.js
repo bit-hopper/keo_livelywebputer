@@ -10,13 +10,19 @@
  * blue the highest, and every contour level is one whole colour (the height
  * range is cut into six equal bands, nothing is blended), with a heavier line
  * every fifth level. The map is generated from a seed string (a handle, a room
- * id) with the same xorshift128-from-charcodes generator identiconDataUrl
- * uses, so the same person always gets the same banner. The seed decides where
- * the hills are; it does not decide the colours, because their order is the
- * design.
+ * id, a DID) with the same xorshift128-from-charcodes generator identiconDataUrl
+ * uses, so the same person always gets the same banner. The seed decides how
+ * the ground runs; it does not decide the colours, because their order is the
+ * design. The ground is noise with a slope, not hills, and a map with a nearly
+ * round closed line is dropped for the next candidate of the same seed, so a
+ * banner never has a circle in it. keo-server draws the same picture for a
+ * published page (its lib/page.js); keep the two in step.
  *
  * It is drawn at the size of the morph it is applied to, not tiled, so the
- * lines are never cut by a tile edge and never scaled.
+ * lines are never cut by a tile edge and never scaled. The ground is made for
+ * the morph's height (as wide as the design shape needs, 1240 for 168) and the
+ * middle of it is shown, so a wider or narrower morph shows more or less of the
+ * same banner.
  */
 
 module('lively.identity.BannerLines')
@@ -80,39 +86,65 @@ module('lively.identity.BannerLines')
     }
 
     // ─── height field ───────────────────────────────────────────────────────
+    //
+    // The ground is gradient noise (a few octaves), stretched along a seeded
+    // direction and bent by a double domain warp, plus a seeded slope across the
+    // whole banner. The old ground was a sum of round gaussian hills, whose
+    // contours are circles around every hill; this one is not, so most lines run
+    // across the banner like the ground on a real map. The slope matters: without
+    // it noise has a hill every few hundred pixels and the contour of a lone hill
+    // is round whatever the noise.
+    //
+    // Even so, a closed line can come out round, so every candidate ground is
+    // measured (see _pick): a ground with a nearly round closed line is dropped for
+    // the next candidate of the same seed, in a fixed order, so a seed always gets
+    // the same banner. The host draws the same picture for a published page
+    // (keo-server lib/page.js); keep the two in step.
 
-    // A smooth, repeatable wobble in two dimensions: three sine pairs.
-    function _wobble(r, scale) {
-      var a = [];
-      for (var k = 0; k < 3; k++) {
-        a.push({
-          fx: (0.6 + r() * 1.2) / scale, fy: (0.6 + r() * 1.2) / scale,
-          px: r() * TAU, py: r() * TAU, am: 1 / (k + 1)
-        });
-      }
+    var BANNER_W = 1240, BANNER_H = 168;   // the shape the banner is designed at; other heights scale it
+    var MIN_LOOP = 40, MAX_ROUND = 0.7, MAX_TRIES = 24, TILT = 1.4;
+
+    var GRADS = [];
+    for (var gk = 0; gk < 16; gk++) GRADS.push([Math.cos(gk / 16 * TAU), Math.sin(gk / 16 * TAU)]);
+
+    // 2D gradient noise (Perlin's): its permutation is made from the stream
+    function _gradientNoise(r) {
+      var perm = [], i;
+      for (i = 0; i < 256; i++) perm.push(i);
+      for (i = 255; i > 0; i--) { var j = Math.floor(r() * (i + 1)); var t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
+      var P = new Uint8Array(512);
+      for (i = 0; i < 512; i++) P[i] = perm[i & 255];
+      function fade(t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+      function d(hx, hy, dx, dy) { var g = GRADS[P[P[hx] + hy] & 15]; return g[0] * dx + g[1] * dy; }
       return function (x, y) {
-        var s = 0;
-        for (var k = 0; k < a.length; k++) s += a[k].am * Math.sin(x * a[k].fx + a[k].px) * Math.cos(y * a[k].fy + a[k].py);
-        return s;
+        var xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, X = xi & 255, Y = yi & 255;
+        var u = fade(xf), v = fade(yf);
+        var a = d(X, Y, xf, yf), b = d(X + 1, Y, xf - 1, yf), c = d(X, Y + 1, xf, yf - 1), e = d(X + 1, Y + 1, xf - 1, yf - 1);
+        var lo = a + u * (b - a), hi = c + u * (e - c);
+        return lo + v * (hi - lo);
       };
     }
 
-    // A few gaussian hills and dips scattered over the banner.
-    function _hills(r, w, h, perHill) {
-      var n = Math.max(3, Math.round(w / perHill)), b = [];
-      for (var k = 0; k < n; k++) {
-        b.push({
-          x: w * r(), y: h * (0.1 + 0.8 * r()), s: h * (0.4 + 0.5 * r()),
-          a: (r() < 0.3 ? -1 : 1) * (0.6 + 0.6 * r())
-        });
-      }
+    // The height of candidate `attempt` of a seed, as a function of (x, y) in
+    // pixels of a banner h high. Features are about 1.5 to 3.5 banner heights
+    // across, longer along a seeded direction (tilted at most about 26 degrees
+    // from the banner's length).
+    function _heightField(seedStr, h, attempt) {
+      var r = _seededRnd(String(seedStr) + '/contour/' + attempt);
+      var n0 = _gradientNoise(r), n1 = _gradientNoise(r), n2 = _gradientNoise(r);
+      var tilt = (r() - 0.5) * 0.9, co = Math.cos(tilt), si = Math.sin(tilt);
+      var ox = r() * 1000, oy = r() * 1000;
+      var Lx = h * (2.4 + r() * 1.2), Ly = h * (1.5 + r() * 0.9);
+      var warpL = h * (2.5 + r() * 1.5), warpA = h * (0.9 + r() * 0.7);
+      // the slope runs one way or the other, skewed by up to 1.5 heights across the width
+      var sign = r() < 0.5 ? 1 : -1, skew = (r() - 0.5) * 3, W = h * (BANNER_W / BANNER_H);
       return function (x, y) {
-        var v = 0;
-        for (var k = 0; k < b.length; k++) {
-          var dx = x - b[k].x, dy = y - b[k].y;
-          v += b[k].a * Math.exp(-(dx * dx + dy * dy) / (2 * b[k].s * b[k].s));
-        }
-        return v;
+        var X = x + warpA * n1(x / warpL + ox, y / warpL + oy), Y = y + warpA * n2(x / warpL - oy, y / warpL + ox);
+        var u = X * co + Y * si, v = -X * si + Y * co;
+        return TILT * sign * (y / h + skew * (x / W - 0.5)) +
+          n0(u / Lx + ox, v / Ly + oy) +
+          0.5 * n0(u / (Lx * 0.47) + oy, v / (Ly * 0.47) + ox) +
+          0.22 * n0(u / (Lx * 0.21) + ox * 2, v / (Ly * 0.21) + oy * 2);
       };
     }
 
@@ -134,14 +166,20 @@ module('lively.identity.BannerLines')
     // Corner bits: top-left 8, top-right 4, bottom-right 2, bottom-left 1 (set
     // when the corner is above the level). Cell edges: 0 top, 1 right, 2
     // bottom, 3 left. Each entry lists pairs of edges a line segment joins; the
-    // two saddle cases (5 and 10) are drawn as two separate segments.
+    // two saddle cases (5 and 10) are drawn as two separate segments. Every cell
+    // edge has one number, the same from either cell that shares it, so the
+    // segments are joined exactly into lines, and a line that comes back to its
+    // start is a closed one.
     var CASES = {
       1: [3, 2], 2: [2, 1], 3: [3, 1], 4: [0, 1], 5: [0, 1, 3, 2], 6: [0, 2], 7: [3, 0],
       8: [3, 0], 9: [0, 2], 10: [3, 0, 2, 1], 11: [0, 1], 12: [3, 1], 13: [2, 1], 14: [3, 2]
     };
 
-    function _traceInto(ctx, F, lv) {
-      var cols = F.cols, rows = F.rows, f = F.f;
+    // -> [{ pts: [[x, y], ...], closed }]
+    function _contourLines(F, lv) {
+      var cols = F.cols, rows = F.rows, f = F.f, vBase = cols * rows;
+      var segs = [], at = {}, pt = {};
+      function link(id, s) { if (at[id]) at[id].push(s); else at[id] = [s]; }
       for (var j = 0; j < rows - 1; j++) {
         for (var i = 0; i < cols - 1; i++) {
           var tl = f[j * cols + i], tr = f[j * cols + i + 1];
@@ -149,6 +187,7 @@ module('lively.identity.BannerLines')
           var cs = (tl > lv ? 8 : 0) | (tr > lv ? 4 : 0) | (br > lv ? 2 : 0) | (bl > lv ? 1 : 0);
           if (cs === 0 || cs === 15) continue;
           var x0 = i * CELL, y0 = j * CELL;
+          var ids = [j * cols + i, vBase + j * cols + i + 1, (j + 1) * cols + i, vBase + j * cols + i];
           var E = [
             [x0 + CELL * (lv - tl) / (tr - tl), y0],
             [x0 + CELL, y0 + CELL * (lv - tr) / (br - tr)],
@@ -157,43 +196,129 @@ module('lively.identity.BannerLines')
           ];
           var pr = CASES[cs];
           for (var s = 0; s < pr.length; s += 2) {
-            ctx.moveTo(E[pr[s]][0], E[pr[s]][1]);
-            ctx.lineTo(E[pr[s + 1]][0], E[pr[s + 1]][1]);
+            var a = ids[pr[s]], b = ids[pr[s + 1]], k = segs.length;
+            segs.push([a, b]); pt[a] = E[pr[s]]; pt[b] = E[pr[s + 1]]; link(a, k); link(b, k);
           }
         }
       }
+      var used = new Uint8Array(segs.length), out = [];
+      function next(cur) {
+        var l = at[cur];
+        if (!l) return -1;
+        for (var q = 0; q < l.length; q++) if (!used[l[q]]) return l[q];
+        return -1;
+      }
+      for (var k0 = 0; k0 < segs.length; k0++) {
+        if (used[k0]) continue;
+        used[k0] = 1;
+        var chain = [segs[k0][0], segs[k0][1]], closed = false, cur, kk;
+        for (;;) {                                  // forward from the end
+          cur = chain[chain.length - 1]; kk = next(cur);
+          if (kk < 0) break;
+          used[kk] = 1;
+          var nx = segs[kk][0] === cur ? segs[kk][1] : segs[kk][0];
+          chain.push(nx);
+          if (nx === chain[0]) { closed = true; break; }
+        }
+        if (!closed) {
+          for (;;) {                                // then backward from the start
+            cur = chain[0]; kk = next(cur);
+            if (kk < 0) break;
+            used[kk] = 1;
+            chain.unshift(segs[kk][0] === cur ? segs[kk][1] : segs[kk][0]);
+          }
+        }
+        out.push({ pts: chain.map(function (id) { return pt[id]; }), closed: closed });
+      }
+      return out;
+    }
+
+    // Length of a closed line and its circularity, 4 pi area / length squared (1 for a
+    // circle, about 0.84 for an ellipse twice as long as wide, 0.7 for three times).
+    function _shape(pts) {
+      var A = 0, P = 0, n = pts.length - 1;            // the last point repeats the first
+      for (var i = 0; i < n; i++) {
+        var a = pts[i], b = pts[i + 1];
+        A += a[0] * b[1] - b[0] * a[1];
+        P += Math.hypot(b[0] - a[0], b[1] - a[1]);
+      }
+      A = Math.abs(A) / 2;
+      return { length: P, round: P > 0 ? 4 * Math.PI * A / (P * P) : 0 };
+    }
+
+    // One candidate: the lines of every level (tiny closed lines left out, they
+    // read as dots) and the roundest closed line there is (0 when none).
+    function _candidate(seedStr, w, h, attempt) {
+      var F = _sample(w, h, _heightField(seedStr, h, attempt));
+      var levels = h > 100 ? 34 : 22, strokes = [], worst = 0;
+      for (var L = 1; L <= levels; L++) {
+        var lv = F.lo + (F.hi - F.lo) * L / (levels + 1), index = L % 5 === 0, lines = [];
+        var all = _contourLines(F, lv);
+        for (var q = 0; q < all.length; q++) {
+          var ln = all[q];
+          if (ln.closed) {
+            var sh = _shape(ln.pts);
+            if (sh.length < MIN_LOOP) continue;
+            if (sh.round > worst) worst = sh.round;
+          }
+          lines.push(ln);
+        }
+        strokes.push({ color: _band(L / (levels + 1)), alpha: index ? 1 : 0.7, weight: index ? LINE_WEIGHT * 1.5 : LINE_WEIGHT * 0.7, lines: lines });
+      }
+      return { strokes: strokes, worst: worst };
+    }
+
+    // The map of a seed: the first candidate with no round closed line, else the
+    // one whose roundest line is least round. Made once per seed and size and kept.
+    var _maps = {}, _mapKeys = [], MAP_MAX = 24;
+    function _pick(seedStr, w, h) {
+      var key = String(seedStr).toLowerCase() + '|' + w + 'x' + h;
+      if (_maps[key]) return _maps[key];
+      var best = null;
+      for (var a = 0; a < MAX_TRIES; a++) {
+        var c = _candidate(seedStr, w, h, a);
+        if (c.worst <= MAX_ROUND) { best = c; break; }
+        if (!best || c.worst < best.worst) best = c;
+      }
+      _maps[key] = best;
+      _mapKeys.push(key);
+      if (_mapKeys.length > MAP_MAX) delete _maps[_mapKeys.shift()];
+      return best;
     }
 
     // ─── drawing ────────────────────────────────────────────────────────────
 
     // Draws the banner for a seed onto a w x h area of ctx (already scaled to
-    // css pixels).
+    // css pixels). The picture is made as wide as the design shape needs for
+    // this height (1240 for 168) and the middle of it is shown, so at the
+    // hero's size it is the same picture the host draws for a published page.
     function _draw(ctx, w, h, seedStr) {
-      var r = _seededRnd(seedStr + '/contour');
-      // This draw used to choose which colour led. The colours no longer vary,
-      // but the draw is still spent so that the hills fall where they always
-      // did and a person's banner keeps its shape.
-      r();
+      var mw = Math.max(w, Math.round(h * BANNER_W / BANNER_H));
+      var map = _pick(seedStr, mw, h);
 
       ctx.fillStyle = GROUND;
       ctx.fillRect(0, 0, w, h);
 
-      var hill = _hills(r, w, h, 95), wob = _wobble(r, h * 0.7);
-      var F = _sample(w, h, function (x, y) { return hill(x, y) + 0.3 * wob(x, y); });
-
-      // Heights run green (low) to blue (high) through the six bands.
-      var levels = h > 100 ? 34 : 22;
+      ctx.save();
+      ctx.translate(-(mw - w) / 2, 0);
       ctx.lineCap = 'round';
-      for (var L = 1; L <= levels; L++) {
-        var lv = F.lo + (F.hi - F.lo) * L / (levels + 1);
-        var index = L % 5 === 0;
+      ctx.lineJoin = 'round';
+      for (var s = 0; s < map.strokes.length; s++) {
+        var st = map.strokes[s];
+        if (!st.lines.length) continue;
         ctx.beginPath();
-        _traceInto(ctx, F, lv);
-        ctx.strokeStyle = _band(L / (levels + 1));
-        ctx.globalAlpha = index ? 1 : 0.7;
-        ctx.lineWidth = index ? LINE_WEIGHT * 1.5 : LINE_WEIGHT * 0.7;
+        for (var q = 0; q < st.lines.length; q++) {
+          var ln = st.lines[q], p = ln.pts;
+          ctx.moveTo(p[0][0], p[0][1]);
+          for (var i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]);
+          if (ln.closed) ctx.closePath();
+        }
+        ctx.strokeStyle = st.color;
+        ctx.globalAlpha = st.alpha;
+        ctx.lineWidth = st.weight;
         ctx.stroke();
       }
+      ctx.restore();
       ctx.globalAlpha = 1;
     }
 
