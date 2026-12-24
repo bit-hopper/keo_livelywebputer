@@ -318,7 +318,7 @@ module("lively.identity.ClusterMakeDialog")
           if (parentPrivate) {
             y = this._tick(content, CX, y, CW, "Yes, like " + parentName, "A cluster of a private constellation is private too.", true, "private", true, null);
           } else {
-            y = this._tick(content, CX, y, CW, "Sealed with a key only its members hold", "Without it nothing in the cluster is sealed: anybody who can read the host's log can read it.", mk.sealed, "private",
+            y = this._tick(content, CX, y, CW, "Sealed with a key only its members hold", "Without it nothing in the cluster is sealed: anybody who can read the host's log can read it, and no chat can be written in it.", mk.sealed, "private",
               false, function () { mk.sealed = !mk.sealed; if (!mk.sealed) mk.history = false; self._render(); });
           }
           if (mk.sealed) {
