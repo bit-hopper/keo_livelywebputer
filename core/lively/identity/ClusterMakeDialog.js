@@ -7,7 +7,7 @@
  *
  * What is chosen: the name, who may join (only people an owner or an admin adds, or anyone in the constellation), what the cluster has (chat only, voice, or voice and
  * video: video carries voice, so it is one choice), whether the chat is kept, and whether it is private (sealed with a key only its members hold; its first key is made
- * in the same act, and a cluster of a private constellation is private too, so there it is on and cannot be turned off). A private cluster may let people who join
+ * in the same act; it starts ON, and a cluster of a private constellation is private too, so there it cannot be turned off). A private cluster may let people who join
  * later read what came before.
  *
  * Look: a morphic Window like PeerDialog (Arial 12 px, a light body, a white title), its frame in the green of the Clusters pill, rounded inside and out. Pills are as wide
@@ -116,8 +116,10 @@ module("lively.identity.ClusterMakeDialog")
       {
         initialize: function (o) {
           this._o = o || {};
-          // sealed starts on for a cluster of a private constellation (and stays on: the row is locked)
-          this._mk = { name: "", join: "invite", media: "chat", ephemeral: false, sealed: this._o.parentPrivate === true, history: false, busy: false, note: "", noteMorph: null, field: null, focus: true };
+          // sealed starts ON for every cluster. Only a private cluster can be written in (the shell sends no line of chat to one that is not private, because the host keeps the log of
+          // such a cluster in the clear), and "by invitation" only says who may join, so a cluster that LOOKS member-only must not be made unsealed by leaving a box alone. For a cluster of a
+          // private constellation it also stays on: the row is locked.
+          this._mk = { name: "", join: "invite", media: "chat", ephemeral: false, sealed: true, history: false, busy: false, note: "", noteMorph: null, field: null, focus: true };
           this._win = null;
         },
 
