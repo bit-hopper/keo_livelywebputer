@@ -3484,16 +3484,18 @@ module("lively.identity.RoomView")
         };
       },
 
-      // Whether this person may write here: a member of a cluster that keeps its chat and is not archived. The shell refuses the same cases in words; this is only so the
-      // window does not offer a box that cannot be used.
+      // Whether this person may write here: a member of a PRIVATE cluster that keeps its chat and is not archived. The shell refuses the same cases in words; this is only so the
+      // window does not offer a box that cannot be used. A cluster that is not private has a log anybody who can reach the host can read, and the shell sends no line of chat to
+      // one (however the cluster is joined: "by invitation" says who may join, not who may read), so the window offers no box there either.
       _localWritable: function () {
-        return !!(this._local && this._room && this._localMember === true && !this._room.ephemeral && !this._room.archived);
+        return !!(this._local && this._room && this._room.sealed === true && this._localMember === true && !this._room.ephemeral && !this._room.archived);
       },
 
       _localWhyNot: function () {
         var r = this._room || {};
         if (r.ephemeral) return "This cluster does not keep its chat, so there is nothing to write in.";
         if (r.archived) return "This cluster is archived. It is read-only.";
+        if (r.sealed !== true) return "This cluster is not private, so nothing can be written in it: anything written here could be read by anybody who can reach the host, even if joining is by invitation. Make a private cluster to talk with its members.";
         if (this._localMember === false) return "You are not a member of this cluster: you can read its chat but not write in it.";
         return "Writing is off: it is not known whether you are a member of this cluster.";
       },
