@@ -2772,6 +2772,14 @@ module("lively.identity.ConstellationLounge")
         });
       },
 
+      // Open the cluster's room window (RoomView local mode). The list of clusters is given so the window's rail can show the others; the window reads the cluster itself.
+      _openClusterChat: function (entry) {
+        var st = this._localRooms;
+        lively.require("lively.identity.RoomView").toRun(function () {
+          lively.identity.RoomView.openLocal(entry.address, { rooms: (st.entries || []).slice() });
+        });
+      },
+
       _closeClusterDetail: function () {
         this._localRooms.detail = null;
         this._spacesBox.renderContext().shapeNode.scrollTop = 0;
@@ -3280,6 +3288,18 @@ module("lively.identity.ConstellationLounge")
           }
           if (d.joinNote) yy = this._clusterText(card, d.joinNote, PAD, yy, inW, { color: Color.rgb(150, 95, 10), gap: 6 });
         }
+        // Chat: the cluster's room window (RoomView in its local mode: the shell reads and writes, this page asks it). Offered where there is something to show: a cluster that
+        // keeps its chat, to a member of it, or to anybody for one that is not private (read-only for a person who is not in it). An archived cluster's chat is read-only too.
+        var chatOpen = !!(r && !r.ephemeral && (d.member === true || !r.sealed));
+        if (chatOpen) {
+          var ob = new lively.morphic.Button(lively.rect(PAD, yy + 6, 112, 30));
+          card.addMorph(ob);
+          this._paintPillButton(ob, { label: "Open chat", fillCss: "#2f9e5b", textColor: Color.rgb(255, 255, 255), radius: 15 });
+          ob.toolTip = "Read and write in this cluster's chat";
+          ob.renderContext().shapeNode.setAttribute("data-cluster-chat", "1");
+          ob.onMouseDown = function () { self._openClusterChat(e); };
+          yy += 42;
+        }
         // A call (sound only for now): offered to a member of a private cluster that has voice. The button only ASKS the shell, which refuses in words what cannot be done and
         // otherwise raises its own panel, where the person clicks Join before anything is captured; whatever it says is drawn under the button.
         var callable = !!(r && r.voice && r.sealed && d.member === true && !archived);
@@ -3295,7 +3315,9 @@ module("lively.identity.ConstellationLounge")
           yy = this._clusterText(card, "Calls are only made in private clusters for now.", PAD, yy + 4, inW, { color: inkSoft, gap: 6 });
         }
         if (d.callNote) yy = this._clusterText(card, d.callNote, PAD, yy, inW, { color: Color.rgb(150, 95, 10), gap: 6 });
-        yy = this._clusterText(card, callable || (r && r.voice) ? "Video and chat are not available on this screen yet." : "Voice, video and chat are not available on this screen yet.", PAD, yy + 4, inW, { italic: true, color: inkSoft, gap: 6 });
+        var notYet = chatOpen ? (callable || (r && r.voice) ? "Video is not available on this screen yet." : "Voice and video are not available on this screen yet.")
+          : (callable || (r && r.voice) ? "Video and chat are not available on this screen yet." : "Voice, video and chat are not available on this screen yet.");
+        yy = this._clusterText(card, notYet, PAD, yy + 4, inW, { italic: true, color: inkSoft, gap: 6 });
         card.setExtent(lively.pt(cardW, yy + PAD - 4));
       },
 

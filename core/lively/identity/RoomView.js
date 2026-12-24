@@ -130,7 +130,16 @@ module("lively.identity.RoomView")
     // WikiIndex.js's left sidebar page list) occupies the space before it.
     var CHAT_X_OFFSET = ROOMS_PANEL_W + PANEL_GAP;
     var TOTAL_W = CHAT_X_OFFSET + CHAT_W + PANEL_GAP + MEMBERS_W;
+    var TOTAL_W_HOSTED = TOTAL_W;
     var TOTAL_H = HEADER_H + BODY_H;
+    // LOCAL mode (keo, no backend: see the "local" category): the rail and the chat only. There is no members column, so the window ends where the chat does.
+    var LOCAL_W = CHAT_X_OFFSET + CHAT_W;
+    // The shell has no push channel, so the chat is read again on a timer (slower than the hosted 4 s: each read makes the shell read the host's log; it is only done while the
+    // page is visible and the window open). A search reads at most LOCAL_SEARCH_PAGES pages of LOCAL_PAGE messages, newest first.
+    var LOCAL_POLL_MS = 10000;
+    var LOCAL_PAGE = 50, LOCAL_SEARCH_PAGE = 100, LOCAL_SEARCH_PAGES = 20;
+    // A sentence of the shell's (a refusal, a "No") shown above the message box takes up to two lines.
+    var LOCAL_NOTE_H = 46;
 
     // Taller titlebar + thicker frame margin for this window specifically —
     // TitleBar.barHeight/Window.spacing are shared defaults (Widgets.js)
@@ -142,7 +151,8 @@ module("lively.identity.RoomView")
     var ROOM_BAR_HEIGHT = 30;
     var ROOM_FRAME_SPACING = 6;
 
-    function _widenWindowChrome(win) {
+    function _widenWindowChrome(win, contentW) {
+      var W = contentW || TOTAL_W;   // the local window has no members column
       var tb = win.titleBar;
       tb.barHeight = ROOM_BAR_HEIGHT;
       // Vertically re-center the titleBar's existing (fixed-size) circular
@@ -161,10 +171,10 @@ module("lively.identity.RoomView")
       // size/position has to be forced back to the real content size —
       // confirmed live: skipping this step left the content overflowing
       // the right/bottom edges of the new, larger frame.
-      win.setExtent(lively.pt(TOTAL_W + 2 * ROOM_FRAME_SPACING, TOTAL_H + ROOM_FRAME_SPACING + ROOM_BAR_HEIGHT));
-      win.targetMorph.setExtent(lively.pt(TOTAL_W, TOTAL_H));
+      win.setExtent(lively.pt(W + 2 * ROOM_FRAME_SPACING, TOTAL_H + ROOM_FRAME_SPACING + ROOM_BAR_HEIGHT));
+      win.targetMorph.setExtent(lively.pt(W, TOTAL_H));
       win.targetMorph.setPosition(contentOffset);
-      tb.setExtent(lively.pt(TOTAL_W + 2 * ROOM_FRAME_SPACING, ROOM_BAR_HEIGHT));
+      tb.setExtent(lively.pt(W + 2 * ROOM_FRAME_SPACING, ROOM_BAR_HEIGHT));
       tb.adjustElementPositions();
     }
     // Video rooms: the center column is either the full-width video grid (chat
@@ -412,6 +422,7 @@ module("lively.identity.RoomView")
       // A video room implies audio, including rooms saved before the create
       // dialog enforced that.
       _isCall: function () {
+        if (this._local) return false;   // local mode: this window makes no call
         return !!(this._room && (this._room.isVideo || this._room.isVoice));
       },
 
@@ -440,10 +451,12 @@ module("lively.identity.RoomView")
       // rooms. An audio-only room has no pictures to show: people are listed in the
       // members panel and their voices play through the session-owned audio sink.
       _hasVideoCircles: function () {
+        if (this._local) return false;
         return !!(this._room && this._room.isVideo);
       },
 
       _start: function () {
+        if (this._local) return this._localStart();
         var isCall = this._isCall();
         this.showView();
         // Snapshot Invisible status once, at join time, not read live on every
@@ -583,16 +596,17 @@ module("lively.identity.RoomView")
         this._buildRoomsPanel();
         this._buildChatPanel();
         this._renderReplyComposeStrip(); // picks up the rotation-pending banner, if any, at open time
-        this._buildMembersPanel();
+        if (!this._local) this._buildMembersPanel();   // local mode: no members column, no video
         this._buildVideoLayer();
-        this._renderMembers();
+        if (!this._local) this._renderMembers();
         this._syncVideoMode();
         this._renderMessages();
 
         // The rail's counts for OTHER rooms only change on the server, and this
         // window would otherwise only re-read them on the roster refresh.
+        // (Local mode: the rail is the lounge's list as it was when the window opened.)
         if (this._railTimer) clearInterval(this._railTimer);
-        this._railTimer = setInterval(function () {
+        if (!this._local) this._railTimer = setInterval(function () {
           if (!self._roomLeft && self._roomsPanelBox && !document.hidden) self._fetchRoomsList();
         }, RAIL_POLL_MS);
       },
@@ -856,6 +870,15 @@ module("lively.identity.RoomView")
       // so a caller switching rooms can start the next join strictly after it.
       leave: function (done) {
         if (this._roomLeft) { if (done) done(); return; }
+        if (this._local) {
+          // Nothing was joined, so there is nothing to tell a host. The registry hears of it a moment later, as it does after a hosted DELETE, because a swap to another
+          // cluster calls this while the shared window is being handed over (_sessionEnded must not clear the window's bookkeeping before the new one owns it).
+          var me = this;
+          this._stopSession();
+          this._destroyView();
+          setTimeout(function () { lively.identity.RoomView._sessionEnded(me); if (done) done(); }, 0);
+          return;
+        }
         var self = this;
         var finished = false;
         function finish() {
@@ -912,6 +935,7 @@ module("lively.identity.RoomView")
 
       _buildHeader: function () {
         var self = this;
+        var TOTAL_W = this._local ? LOCAL_W : TOTAL_W_HOSTED;   // local mode: no members column
         var header = noDrag(new lively.morphic.Box(lively.rect(this._originX, this._originY, TOTAL_W, HEADER_H)));
         header.applyStyle({ fill: BG_SIDEBAR, borderWidth: 0 });
         this._viewRoot.addMorph(header);
@@ -1086,6 +1110,7 @@ module("lively.identity.RoomView")
       // falls back to leave() when the room is gone rather
       // than rendering a header for a room that no longer exists.
       _openRoomSettings: function () {
+        if (this._local) return this._localOpenSettings();
         var self = this;
         lively.require("lively.identity.RoomSettingsDialog").toRun(function () {
           lively.identity.RoomSettingsDialog.open(self._name, self._room, function (result) {
@@ -1112,6 +1137,11 @@ module("lively.identity.RoomView")
 
       _updateParticipantCount: function () {
         if (!this._countM) return;
+        if (this._local) {
+          var e = this._localEntry(), people = e && typeof e.members === "number" ? e.members : null;
+          this._countM.textString = people === null ? "" : (people === 1 ? "1 person" : people + " people");
+          return;
+        }
         var n = this._participants.length;
         this._countM.textString = n === 1 ? "1 here" : (n + " here");
       },
@@ -1153,6 +1183,7 @@ module("lively.identity.RoomView")
       },
 
       _fetchRoomsList: function () {
+        if (this._local) return this._renderRoomsList(this._localRailRooms());
         var self = this;
         var base = lively.identity.did.baseUrl();
         var xhr = new XMLHttpRequest();
@@ -1266,7 +1297,7 @@ module("lively.identity.RoomView")
 
           var count = room.participantCount || 0;
           var countM = noDrag(lively.morphic.Text.makeLabel(
-            count === 1 ? "1 here" : (count + " here"),
+            self._local ? (count === 1 ? "1 person" : count + " people") : (count === 1 ? "1 here" : (count + " here")),
             {
               fontSize: 12, textColor: isCurrent ? Color.rgba(255, 255, 255, 0.75) : TEXT_FAINT,
               fixedWidth: true, fixedHeight: true,
@@ -1289,7 +1320,8 @@ module("lively.identity.RoomView")
             // that was a text room too) but never touches a call running in
             // the background.
             row.onMouseDown = function () {
-              lively.identity.RoomView.open(self._name, room.id);
+              if (self._local) lively.identity.RoomView.openLocal(room.id, self._localOpts);
+              else lively.identity.RoomView.open(self._name, room.id);
             };
           }
 
@@ -1317,6 +1349,7 @@ module("lively.identity.RoomView")
       // clobber whatever the user is mid-scrolling.
       _loadMessages: function () {
         if (this._searchActive) return; // search results own the list box until closed — see _toggleSearch
+        if (this._local) return this._localLoadMessages();
         var self = this;
         var base = lively.identity.did.baseUrl();
         var xhr = new XMLHttpRequest();
@@ -1428,8 +1461,10 @@ module("lively.identity.RoomView")
         var self = this;
         this._messagePollTimer = setInterval(function () {
           if (self._sendingMessage) return; // avoid racing an in-flight send's own refresh
+          // local mode: each read makes the shell read the host's log, so only while somebody can see the window
+          if (self._local && (document.hidden || self._windowCollapsed || !self._msgListBox)) return;
           self._loadMessages();
-        }, MESSAGE_POLL_MS);
+        }, this._local ? LOCAL_POLL_MS : MESSAGE_POLL_MS);
       },
 
       _buildChatPanel: function () {
@@ -1477,7 +1512,7 @@ module("lively.identity.RoomView")
         // 24 covers it with a little headroom rather than the exact
         // measured minimum. placeholder below is sized to match so the
         // two stay pixel-aligned regardless of which one is visible.
-        var input = noDrag(new lively.morphic.Text(lively.rect(12, 6, CHAT_W - 32 - 72, 24)));
+        var input = noDrag(new lively.morphic.Text(lively.rect(12, 6, this._composerW(CHAT_W), 24)));
         // fixedWidth: true + pre-wrap: beInputLine's default (fixedWidth:
         // false, whitespace "pre") makes the box widen to fit one unbroken
         // line, so a pasted paragraph turned it thousands of px wide — and the
@@ -1496,13 +1531,14 @@ module("lively.identity.RoomView")
         input.renderContext().shapeNode.addEventListener("input", function () {
           var ed = input.renderContext().shapeNode.querySelector("[contenteditable]");
           if (self._placeholderM) self._placeholderM.setVisible(!(ed && ed.textContent));
+          if (self._local) self._localNoteClear();   // a sentence of the shell's goes when the person types again
           self._fitComposer();
         });
 
         var placeholder = lively.morphic.Text.makeLabel("Message #" + (this._room.name || "cluster"), {
           fontSize: 13, textColor: TEXT_FAINT,
         });
-        placeholder.setExtent(lively.pt(CHAT_W - 32 - 72, 24));
+        placeholder.setExtent(lively.pt(this._composerW(CHAT_W), 24));
         placeholder.setPosition(lively.pt(12, 6));
         placeholder.eventsAreIgnored = true;
         pill.addMorph(placeholder);
@@ -1526,7 +1562,7 @@ module("lively.identity.RoomView")
         // original 48px because the "gif" glyph (a rounded-rect badge with
         // "GIF" lettering inside, more detail than "mood"'s plain smiley
         // outline) read as too small/cramped at the size that gap allowed.
-        this._buildPickerButtons(pill);
+        if (!this._local) this._buildPickerButtons(pill);   // local mode: no emoji or GIF pickers
 
         // Plain property assignment (not addScript) — this controller isn't
         // a lively.BuildSpec, so a normal closure over `self` here is safe
@@ -1544,6 +1580,12 @@ module("lively.identity.RoomView")
           self._placeholderM.setVisible(!this.textString);
           return result;
         };
+        if (this._local && !this._localWritable()) this._localLockComposer();
+      },
+
+      // Width of the message box inside its pill: the hosted pill keeps 72 px at its right for the emoji and GIF buttons, the local one does not have them.
+      _composerW: function (chatW) {
+        return (chatW || this._chatW) - 32 - (this._local ? 24 : 72);
       },
 
       // Small trailing pair of Material Symbols icon buttons inside the
@@ -1589,7 +1631,7 @@ module("lively.identity.RoomView")
         var node = this._inputM.renderContext().shapeNode;
         var ed = node.querySelector("[contenteditable]");
         if (!ed) return;
-        var w = this._chatW - 32 - 72;
+        var w = this._composerW();
         // The content div has min-height: calc(100% - 4px) of the box's CURRENT
         // height, so a box that already grew can never measure shorter than
         // itself — reset to one line first, then read the real height.
@@ -1614,8 +1656,8 @@ module("lively.identity.RoomView")
         this._chatBox.setExtent(lively.pt(w, BODY_H));
         this._composerGrow = 0; // re-measured at the end, once the new width is in place
         this._pillM.setExtent(lively.pt(w - 32, 36));
-        this._inputM.setExtent(lively.pt(w - 32 - 72, 24));
-        this._placeholderM.setExtent(lively.pt(w - 32 - 72, 24));
+        this._inputM.setExtent(lively.pt(this._composerW(w), 24));
+        this._placeholderM.setExtent(lively.pt(this._composerW(w), 24));
         // Rebuilt rather than moved: setPosition on an already-rendered morph can
         // leave its DOM node at the old spot (model and render disagree).
         this._pickerBtns.forEach(function (b) { try { b.remove(); } catch (e) {} });
@@ -1701,6 +1743,7 @@ module("lively.identity.RoomView")
       // input box itself is never touched here, only by callers that read
       // from it first (_onSendMessage).
       _sendText: function (text) {
+        if (this._local) return this._localSend(text);
         var user = lively.identity.did.currentUser();
         if (!user) return;
 
@@ -1921,15 +1964,20 @@ module("lively.identity.RoomView")
         if (this._replyStripM) { try { this._replyStripM.remove(); } catch (e) {} this._replyStripM = null; }
         if (this._rotationBannerM) { try { this._rotationBannerM.remove(); } catch (e) {} this._rotationBannerM = null; }
 
-        var rotationOn = this._rotationPending();
-        var rotationExtra = rotationOn ? ROTATION_BANNER_H : 0;
+        var noteOn = this._local && this._localNoteText != null;   // local mode: a sentence of the shell's takes the notice's place
+        var rotationOn = this._rotationPending() || noteOn;
+        var rotationExtra = rotationOn ? (noteOn ? LOCAL_NOTE_H : ROTATION_BANNER_H) : 0;
         var replyExtra = this._replyingTo ? REPLY_STRIP_H : 0;
         var extra = rotationExtra + replyExtra;
         // The grown message box extends DOWN from the pill's own top, so it
         // adds to the row's height but not to where the pill starts.
         var rowH = INPUT_H + extra + (this._composerGrow || 0);
         var listH = BODY_H - rowH;
+        // local mode: a strip that shrinks the list must not hide the newest line when the person was reading the bottom
+        var listNode = this._local && this._msgListBox.renderContext().shapeNode;
+        var atBottom = !!listNode && listNode.scrollHeight - listNode.scrollTop - listNode.clientHeight < 8;
         this._msgListBox.setExtent(lively.pt(this._chatW, listH));
+        if (atBottom) listNode.scrollTop = listNode.scrollHeight;
         this._inputRowM.setExtent(lively.pt(this._chatW, rowH));
         this._inputRowM.setPosition(lively.pt(0, listH));
         this._pillM.setPosition(lively.pt(16, 8 + extra));
@@ -1945,6 +1993,7 @@ module("lively.identity.RoomView")
       _buildRotationBanner: function () {
         var self = this;
         var PAD = 16;
+        if (this._local) return this._buildLocalNote();
         var banner = noDrag(new lively.morphic.Box(lively.rect(PAD, 4, this._chatW - PAD * 2, ROTATION_BANNER_H - 8)));
         banner.applyStyle({ fill: Color.rgba(242, 63, 66, 0.14), borderWidth: 0, borderRadius: 4 });
         this._inputRowM.addMorph(banner);
@@ -1972,6 +2021,23 @@ module("lively.identity.RoomView")
         banner.addMorph(retryBtn);
       },
 
+      // Local mode: the shell's sentence in a white box (the purple behind it would swallow amber or red words), up to two lines.
+      _buildLocalNote: function () {
+        var PAD = 16;
+        var box = noDrag(new lively.morphic.Box(lively.rect(PAD, 4, this._chatW - PAD * 2, LOCAL_NOTE_H - 8)));
+        box.applyStyle({ fill: Color.rgba(255, 255, 255, 0.94), borderWidth: 0, borderRadius: 4 });
+        this._inputRowM.addMorph(box);
+        this._rotationBannerM = box;
+        var lbl = noDrag(lively.morphic.Text.makeLabel(this._localNoteText, {
+          fontSize: 10, textColor: Color.rgb(120, 70, 0), fixedWidth: true, fixedHeight: true, whiteSpaceHandling: "pre-wrap",
+        }));
+        lbl.eventsAreIgnored = true;
+        lbl.setExtent(lively.pt(this._chatW - PAD * 2 - 16, LOCAL_NOTE_H - 12));
+        lbl.setPosition(lively.pt(8, 2));
+        lbl.renderContext().shapeNode.setAttribute("data-room-note", "1");
+        box.addMorph(lbl);
+      },
+
       // yOffset: ROTATION_BANNER_H when the rotation banner is also shown
       // (stacks below it), 0 otherwise.
       _buildReplyStrip: function (yOffset) {
@@ -1982,7 +2048,7 @@ module("lively.identity.RoomView")
         this._inputRowM.addMorph(strip);
         this._replyStripM = strip;
 
-        var text = "Replying to @" + this._replyingTo.handle + ": " + this._replyingTo.snippet;
+        var text = "Replying to " + this._atName(this._replyingTo.handle) + ": " + this._replyingTo.snippet;
         var lbl = noDrag(lively.morphic.Text.makeLabel(text, {
           fontSize: 11, textColor: TEXT_MUTED, fixedWidth: true, fixedHeight: true, whiteSpaceHandling: "pre",
         }));
@@ -2083,6 +2149,7 @@ module("lively.identity.RoomView")
       // always ADDS, never replaces another one of the viewer's own pills.
       // Returns the extra height this row consumed (0 if no reactions).
       _renderReactionPillRow: function (row, msg, topY, pad, bw) {
+        if (this._local) return this._localReactionPills(row, msg, topY, pad, bw);
         var self = this;
         var reactions = msg.reactions;
         var emojiList = reactions ? Object.keys(reactions.counts || {}) : [];
@@ -2442,6 +2509,7 @@ module("lively.identity.RoomView")
       // rooms only — react/reply/edit/delete/flag all key off a real
       // signed-postcard objId, which an ephemeral message never has.
       _renderRowToolbar: function (row, msg, isMine, canModerate, topY, pad) {
+        if (this._local) return this._localToolbar(row, msg, topY, pad);
         var self = this;
         if (this._room && this._room.ephemeral) return null;
         var user = lively.identity.did.currentUser();
@@ -2483,6 +2551,7 @@ module("lively.identity.RoomView")
       // half-typed message to a transient network/signing error would be a
       // worse experience than the recipient list waiting a moment longer.
       _onSendMessageFailed: function (text, err) {
+        if (this._local) return this._localSendFailed(text, err);   // the shell's sentence, shown above the box (not an error of this page)
         console.error("[RoomView] Failed to send message:", err);
         this._sendingMessage = false;
         this._scrollToBottomNext = false;
@@ -2687,6 +2756,8 @@ module("lively.identity.RoomView")
         if (!this._searchActive) {
           this._searchResults = null;
           this._searchQuery = "";
+          this._searchCapped = false;
+          this._localSearchToken++;   // a search still reading pages is dropped
         }
         if (this._headerBox) this._headerBox.remove();
         this._buildHeader(); // repaints the search button's own active/inactive style
@@ -2696,7 +2767,8 @@ module("lively.identity.RoomView")
       _performSearch: function (q) {
         var self = this;
         this._searchQuery = q;
-        if (!q) { this._searchResults = []; this._renderMessages(); return; }
+        if (!q) { this._searchResults = []; this._searchCapped = false; this._localSearchToken++; this._renderMessages(); return; }
+        if (this._local) return this._localSearch(q);
         var base = lively.identity.did.baseUrl();
         var xhr = new XMLHttpRequest();
         xhr.open("GET", base + "/c/" + encodeURIComponent(this._name) + "/rooms/" + this._roomId +
@@ -2916,6 +2988,7 @@ module("lively.identity.RoomView")
           return top + DIV_MARGIN + DIV_H + DIV_MARGIN;
         }
         if (this._searchActive) y = this._renderSearchBar(y);
+        if (this._local) y = this._renderLocalInfo(y);
         var list = this._searchActive ? (this._searchResults || []) : this._messages;
         var lastDayKey = null;
         var canModerate = this._canModerateRoom(); // same for every row — computed once, not per-message
@@ -2947,7 +3020,7 @@ module("lively.identity.RoomView")
           var isMuted = lively.identity.did.isMuted(msg.did, msg.handle);
           var muteKey = msg.objId || (msg.did + "|" + msg.created);
           var muteExpanded = !!self._mutedExpanded[muteKey];
-          var isMine = !!(currentUser && msg.did === currentUser.did);
+          var isMine = self._local ? msg.mine === true : !!(currentUser && msg.did === currentUser.did);
           var isEditingThis = !!(msg.objId && msg.objId === self._editingObjId);
 
           // Reuse the previous pass's row when nothing it renders from has
@@ -3034,7 +3107,7 @@ module("lively.identity.RoomView")
               replyAv.setImageURL(lively.identity.postCardUtils.identiconDataUrl(parent.handle || parent.did || "unknown", REPLY_AVATAR));
               row.addMorph(replyAv);
 
-              var snippetText = "@" + (parent.handle || "someone") + "  " + (parent.text || "").replace(/\s+/g, " ").slice(0, 50);
+              var snippetText = self._atName(parent.handle, "someone") + "  " + (parent.text || "").replace(/\s+/g, " ").slice(0, 50);
               replyM = noDrag(lively.morphic.Text.makeLabel(snippetText, {
                 fontSize: 12, textColor: CHAT_TEXT_FAINT, fixedWidth: true, fixedHeight: true, whiteSpaceHandling: "pre",
               }));
@@ -3112,7 +3185,7 @@ module("lively.identity.RoomView")
           // here by not routing through applyStyle at all for this bit).
           if (isMuted) av.renderContext().shapeNode.style.opacity = "0.4";
 
-          var headText = "@" + (msg.handle || "unknown") + "   " + self._formatTime(msg.created) +
+          var headText = self._atName(msg.handle) + "   " + self._formatTime(msg.created) +
             (isMuted ? "   (ignored" + (muteExpanded ? " — showing)" : ", click to show)") : "") +
             (msg.editedAt ? "   (edited)" : "");
           var headM = noDrag(lively.morphic.Text.makeLabel(headText, {
@@ -3189,7 +3262,7 @@ module("lively.identity.RoomView")
             collapsedM.setPosition(lively.pt(PAD + AVATAR_MSG + 8, contentTop + HEAD_H + HEAD_GAP));
             row.addMorph(collapsedM);
             bh = 18 + 4;
-          } else if (self._isMediaMessage(msg.text)) {
+          } else if (!self._local && self._isMediaMessage(msg.text)) {   // (local mode never fetches what a message points at)
             // A GIF/sticker sent via the picker (_sendMediaMessage) — its
             // own message "text" is just the media's own URL (no schema
             // change needed: the room-message envelope's state.title is
@@ -3273,9 +3346,11 @@ module("lively.identity.RoomView")
             var lockHtml = msg.text === E2EE_UNDECRYPTABLE_TEXT
               ? lively.identity.postCardUtils.lockGlyphHtml({ size: 17 }) + " " : "";
             bodyNode.innerHTML = "<p style=\"margin:0;\">" + lockHtml + self._messageBodyHtml(flagSegments) + "</p>";
-            lively.identity.postCardUtils.hydrateLinkPreviews(bodyNode);
-            lively.identity.postCardUtils.hydrateLinkPreviewEmbeds(bodyNode);
-            var msgUrls = self._findUrls(msg.text);
+            if (!self._local) {
+              lively.identity.postCardUtils.hydrateLinkPreviews(bodyNode);
+              lively.identity.postCardUtils.hydrateLinkPreviewEmbeds(bodyNode);
+            }
+            var msgUrls = self._local ? [] : self._findUrls(msg.text);
             // Not the bare-URL-only case, which hydrateLinkPreviews above
             // already gave its card.
             if (msgUrls.length && (msg.text || "").trim() !== msgUrls[0].url) {
@@ -3285,7 +3360,7 @@ module("lively.identity.RoomView")
             var cachedLinkH = self._linkPreviewRowH[linkCacheKey];
             bh = cachedLinkH != null ? cachedLinkH : (bodyNode.scrollHeight || 18);
             bodyBox.setExtent(lively.pt(bw, bh + 4));
-            self._watchLinkPreviewInsert(bodyNode, linkCacheKey, bh + 4);
+            if (!self._local) self._watchLinkPreviewInsert(bodyNode, linkCacheKey, bh + 4);
             bh = bh + 4;
           }
 
@@ -3341,6 +3416,407 @@ module("lively.identity.RoomView")
         } else {
           scrollNode.scrollTop = prevScrollTop;
         }
+      },
+
+    },
+
+    // ─── local — a cluster on a host, read and written through the shell (keo) ──────────────────────────────────────────────────────────────────────────────────────
+    // keo has no backend of its own and no signed-in "current user" in the page: everything a hosted room does with XHRs, presence, signing and the host's own accounts is
+    // done here through the SHELL (lively.identity.localIdentity: cxRoom, cxChat, cxSay, cxReact), which reads the host's log, checks it, opens the sealed posts with the keys this
+    // device holds, and asks the person before it sends anything. This category is the whole seam: the other categories only branch on `this._local` where they would
+    // otherwise reach for the host (header, rail, composer, rows, search). What a room has in the hosted app and is NOT here: the members column and presence, calls and video,
+    // the emoji and GIF pickers, edit, delete, flag, block and mute, link previews (nothing here is fetched from the address in a message). A message is a plain-text card
+    // that the shell makes; a "reaction" is a star or a goose (one a person on a message, as in the lounge).
+
+    "local", {
+
+      // `address` is the cluster's address as the shell knows it; it also stands in for the room id, so the registry's keys and the rail's `isCurrent` work unchanged.
+      openLocal: function (address, opts) {
+        var self = this;
+        this._local = true;
+        this._name = address;
+        this._roomId = address;
+        this._localOpts = opts || {};
+        this._localMember = null;      // whether the person is a member (the shell's answer with the chat); null until it has been read
+        this._localInfo = "";          // what the shell said could not be shown (messages waiting for a key and the like)
+        this._localReadError = "";
+        this._localReadTick = 0;
+        this._localSearchToken = 0;
+        this._localNoteText = null;
+        this._localReacting = false;
+        var LI = lively.identity.localIdentity;
+        LI.cxRoom(address, function (err, r) {
+          if (self._roomLeft) return;
+          if (err || !r) return self._showFatalError((err && err.message) || "This cluster could not be read.");
+          self._localSetRoom(r);
+          LI.cxChat(address, { limit: LOCAL_PAGE }, function (err2, c) {
+            if (self._roomLeft) return;
+            if (err2 || !c) self._localReadError = (err2 && err2.message) || "The chat could not be read.";
+            else self._messages = self._localTake(c);
+            lively.identity.RoomView._register(self, function () { self._start(); });
+          });
+        });
+      },
+
+      // Nothing to join, no heartbeat, no signaling: show the window and read the chat again on a timer.
+      _localStart: function () {
+        this.showView();
+        this._startMessagePolling();
+      },
+
+      // The lounge's entry for this cluster (address, name, members, ...) from the list it passed, or null.
+      _localEntry: function () {
+        var self = this, list = (this._localOpts && this._localOpts.rooms) || [];
+        for (var i = 0; i < list.length; i++) if (list[i] && list[i].address === self._name) return list[i];
+        return null;
+      },
+
+      // `r` is the shell's cx.room answer. The same shape the hosted code reads from a room's detail is built from it; what the shell does not know (presence, members' own
+      // profiles) is left out. A video room implies voice, as in the hosted app.
+      _localSetRoom: function (r) {
+        var look = r && r.lookState === "open" && r.look ? r.look : null;
+        var entry = this._localEntry();
+        var m = /\/c\/([^/]+)$/.exec(String(this._name));
+        var name = (look && look.title) || (entry && entry.name) || (m ? m[1] : String(this._name));
+        this._room = {
+          id: this._name, name: name, isVideo: !!r.video, isVoice: !!(r.voice || r.video), ephemeral: !!r.ephemeral, canManage: r.manage === true,
+          archived: r.archived === true, sealed: !!r.sealed, join: r.join, parent: r.parent, e2eeEnabled: false, e2eeRotationPending: false,
+        };
+      },
+
+      // Whether this person may write here: a member of a cluster that keeps its chat and is not archived. The shell refuses the same cases in words; this is only so the
+      // window does not offer a box that cannot be used.
+      _localWritable: function () {
+        return !!(this._local && this._room && this._localMember === true && !this._room.ephemeral && !this._room.archived);
+      },
+
+      _localWhyNot: function () {
+        var r = this._room || {};
+        if (r.ephemeral) return "This cluster does not keep its chat, so there is nothing to write in.";
+        if (r.archived) return "This cluster is archived. It is read-only.";
+        if (this._localMember === false) return "You are not a member of this cluster: you can read its chat but not write in it.";
+        return "Writing is off: it is not known whether you are a member of this cluster.";
+      },
+
+      // The shell's chat answer as this window's messages (oldest first). Sets what the answer says about the person and about what could not be shown.
+      _localTake: function (c) {
+        var self = this;
+        this._localMember = c.space && typeof c.space.member === "boolean" ? c.space.member : null;
+        this._localInfo = typeof c.text === "string" ? c.text : "";
+        this._localReadError = "";
+        return (c.postcards || []).map(function (row) { return self._localMessage(row); });
+      },
+
+      // A row of the shell's chat as the window's own message. The author is drawn as the name the host gave them (name@host) or else the short form of the identity; the
+      // text is the card flattened to lines (a card from the lounge can have a title and formatting: only the words are kept).
+      _localMessage: function (row) {
+        var env = (row && row.envelope) || {};
+        var did = typeof env.did === "string" ? env.did : "";
+        var LI = lively.identity.localIdentity;
+        var handle = env.authorName || (did ? LI.shortDid(did) : "");
+        var doc = env.record && env.record.payload && env.record.payload.doc;
+        var title = env.state && typeof env.state.title === "string" ? env.state.title.trim() : "";
+        var body = this._localDocText(doc).replace(/^\n+|\n+$/g, "");
+        var r = row.reactions || {};
+        var mine = r.mine || {};
+        return {
+          objId: row.objId || env.objId, did: did, handle: handle, text: (title ? title + (body ? "\n" : "") : "") + body, created: env.created, editedAt: null,
+          replyTo: env.replyTo && env.replyTo.objId ? { objId: env.replyTo.objId, anchor: null } : null,
+          reactions: { star: r.star | 0, goose: r.goose | 0, mine: { star: mine.star === true, goose: mine.goose === true } }, mine: row.mine === true,
+        };
+      },
+
+      // A card's document as plain lines: text and line breaks inside a block, one line for each block (a paragraph, a list item, a heading ...).
+      _localDocText: function (node) {
+        var self = this;
+        if (!node || typeof node !== "object") return "";
+        if (node.type === "text") return typeof node.text === "string" ? node.text : "";
+        if (node.type === "hard_break" || node.type === "hardBreak") return "\n";
+        var kids = Array.isArray(node.content) ? node.content : [];
+        var inline = function (k) { return k && (k.type === "text" || k.type === "hard_break" || k.type === "hardBreak"); };
+        if (kids.every(inline)) return kids.map(function (k) { return self._localDocText(k); }).join("");
+        return kids.map(function (k) { return self._localDocText(k); }).join("\n");
+      },
+
+      // "@name", or the name as it is when it already has an @ in it (name@host). Hosted handles never do, so the hosted drawing is what it was.
+      _atName: function (handle, fallback) {
+        var h = String(handle || fallback || "unknown");
+        return this._local && h.indexOf("@") > -1 ? h : "@" + h;
+      },
+
+      // The newest page of the chat, read through the shell and merged like a hosted poll. Quiet while the window is closed; a failure is shown in the list (not raised)
+      // and the next tick tries again.
+      _localLoadMessages: function () {
+        var self = this, tick = ++this._localReadTick;
+        lively.identity.localIdentity.cxChat(this._name, { limit: LOCAL_PAGE }, function (err, c) {
+          if (self._roomLeft || tick !== self._localReadTick) return;     // left, or a newer read was asked for meanwhile
+          if (err || !c) {
+            var msg = (err && err.message) || "The chat could not be read.";
+            if (self._localReadError !== msg) { self._localReadError = msg; self._renderMessages(); }
+            return;
+          }
+          var was = self._localWritable(), hadError = !!self._localReadError, info = self._localInfo;
+          var fetched = self._localTake(c);
+          if (self._localWritable() !== was) self._localRebuildChat();
+          self._mergeFetchedMessages(fetched);
+          if (hadError || info !== self._localInfo) self._renderMessages();
+        });
+      },
+
+      // The composer is built for whether the person may write, so a change (joined, archived) rebuilds the chat panel; a half-typed draft is kept.
+      _localRebuildChat: function () {
+        if (!this._chatBox || !this._viewRoot) return;
+        var draft = (this._inputM && this._inputM.textString) || "";
+        try { this._chatBox.remove(); } catch (e) {}
+        this._chatBox = null; this._msgListBox = null; this._inputRowM = null; this._pillM = null; this._inputM = null; this._placeholderM = null;
+        this._rowCache = null; this._rowCacheOwner = null;
+        this._buildChatPanel();
+        this._renderReplyComposeStrip();
+        if (draft && this._localWritable() && this._inputM) {
+          this._inputM.textString = draft;
+          this._placeholderM.setVisible(false);
+          this._fitComposer();
+        }
+        this._renderMessages();
+      },
+
+      // A box that cannot be used says why instead of looking like a box (the pill stays, its words are the reason).
+      _localLockComposer: function () {
+        if (!this._inputM || !this._placeholderM) return;
+        this._inputM.setVisible(false);
+        this._placeholderM.textString = this._localWhyNot();
+        this._placeholderM.applyStyle({ fontSize: 11 });
+        this._placeholderM.setVisible(true);
+      },
+
+      // A sentence of the shell's (a refusal, a "No") above the message box, in the place the hosted app uses for its key-rotation notice. It goes when the person types or sends.
+      _localNote: function (text) {
+        this._localNoteText = text ? String(text) : null;
+        this._renderReplyComposeStrip();
+      },
+
+      _localNoteClear: function () {
+        if (this._localNoteText == null) return;
+        this._localNoteText = null;
+        this._renderReplyComposeStrip();
+      },
+
+      // One line of chat through the shell. The shell asks the person the first time in a cluster after signing in (its own question, outside this page) and refuses in words
+      // what it cannot send; the sentence is shown and the text is put back in the box. A reply that was being composed is kept too.
+      _localSend: function (text) {
+        var self = this;
+        if (!this._localWritable()) return this._localSendFailed(text, new Error(this._localWhyNot()));
+        var replying = this._replyingTo, replyTo = replying ? replying.objId : null;
+        this._sendingMessage = true;
+        this._scrollToBottomNext = true;       // my own message always scrolls into view
+        this._replyingTo = null;
+        this._localNoteText = null;
+        this._renderReplyComposeStrip();
+        lively.identity.localIdentity.cxSay(this._name, text, replyTo, function (err) {
+          if (self._roomLeft) return;
+          if (err) {
+            if (replying) { self._replyingTo = replying; self._renderReplyComposeStrip(); }
+            return self._localSendFailed(text, err);
+          }
+          self._sendingMessage = false;
+          self._loadMessages();
+        });
+      },
+
+      _localSendFailed: function (text, err) {
+        this._sendingMessage = false;
+        this._scrollToBottomNext = false;
+        if (!this._inputM) return;
+        this._inputM.textString = text;
+        this._placeholderM.setVisible(!text);
+        this._fitComposer();
+        this._localNote((err && err.message) || "The message was not sent.");
+      },
+
+      // A star or a goose on a message: pressing the one the person already holds takes it back; the other kind replaces it (the shell keeps one a person). The shell asks nothing
+      // new for it beyond its first question in the cluster; its refusal is shown above the box.
+      _localReact: function (msg, what) {
+        var self = this;
+        if (!this._localWritable() || this._localReacting || !msg || !msg.objId) return;
+        var held = !!(msg.reactions && msg.reactions.mine && msg.reactions.mine[what]);
+        this._localReacting = true;
+        this._localNoteClear();
+        lively.identity.localIdentity.cxReact(this._name, msg.objId, what, !held, function (err) {
+          self._localReacting = false;
+          if (self._roomLeft) return;
+          if (err) self._localNote((err && err.message) || "That did not go through.");
+          self._loadMessages();
+        });
+      },
+
+      // The pills under a message: a star and a goose with how many, the person's own tinted; pressing one is a reaction (when the person may write).
+      _localReactionPills: function (row, msg, topY, pad, bw) {
+        var self = this, r = msg.reactions || {}, mine = r.mine || {}, kinds = [{ what: "star", glyph: "\u2B50", n: r.star | 0 }, { what: "goose", glyph: "\uD83E\uDEBF", n: r.goose | 0 }];
+        kinds = kinds.filter(function (k) { return k.n > 0; });
+        if (!kinds.length) return 0;
+        var PILL_H = 22, PILL_GAP = 6, canPress = this._localWritable();
+        var rowBox = noDrag(new lively.morphic.Box(lively.rect(pad + AVATAR_MSG + 8, topY, bw, PILL_H)));
+        rowBox.applyStyle({ fill: null, borderWidth: 0 });
+        row.addMorph(rowBox);
+        var cx = 0;
+        kinds.forEach(function (k) {
+          var isMine = mine[k.what] === true;
+          var pill = noDrag(lively.morphic.Text.makeLabel(k.glyph + " " + k.n, { fontSize: 12, textColor: CHAT_TEXT_PRIMARY, fixedWidth: true, fixedHeight: true, whiteSpaceHandling: "pre" }));
+          pill.applyStyle({
+            fill: isMine ? Color.rgb(238, 224, 245) : Color.rgb(250, 248, 252), borderWidth: 1, borderColor: isMine ? ACCENT : Color.rgba(43, 20, 63, 0.15),
+            borderRadius: 11, handStyle: canPress ? "pointer" : "default",
+          });
+          pill.setExtent(lively.pt(60, PILL_H));
+          rowBox.addMorph(pill);
+          var span = pill.renderContext().shapeNode.querySelector("span");
+          var pillW = ((span && span.offsetWidth) || 30) + 20;
+          pill.setExtent(lively.pt(pillW, PILL_H));
+          pill.setPosition(lively.pt(cx, 0));
+          pill.renderContext().shapeNode.title = (k.what === "star" ? "Star" : "Goose") + (isMine ? " (yours)" : "");
+          pill.renderContext().shapeNode.setAttribute("data-room-reaction", k.what);
+          if (canPress) {
+            pill.eventsAreIgnored = false;
+            pill.onMouseUp = function (evt) { self._localReact(msg, k.what); evt.stop(); return true; };
+          }
+          cx += pillW + PILL_GAP;
+        });
+        rowBox.setExtent(lively.pt(bw, PILL_H));
+        return PILL_H + 6;
+      },
+
+      // The strip that appears on a row under the pointer: star, goose and reply, only for a person who may write.
+      _localToolbar: function (row, msg, topY, pad) {
+        var self = this;
+        if (!this._localWritable() || !msg.objId) return null;
+        // Stars and geese are only kept in a private cluster (the shell refuses them in a plain one), so a plain cluster's strip offers the reply alone.
+        var icons = [];
+        if (this._room && this._room.sealed) {
+          icons.push({ text: "\u2B50", tip: "Star", action: function () { self._localReact(msg, "star"); } });
+          icons.push({ text: "\uD83E\uDEBF", tip: "Goose", action: function () { self._localReact(msg, "goose"); } });
+        }
+        icons.push({ glyph: "reply", tip: "Reply", action: function () { self._startReplyingTo(msg); } });
+        var BTN = 22, GAP = 2, toolbarW = icons.length * BTN + (icons.length - 1) * GAP;
+        var toolbar = noDrag(new lively.morphic.Box(lively.rect(self._chatW - pad - toolbarW, topY, toolbarW, BTN)));
+        toolbar.applyStyle({ fill: Color.white, borderWidth: 1, borderColor: Color.rgba(43, 20, 63, 0.12), borderRadius: 6 });
+        toolbar.setVisible(false);
+        row.addMorph(toolbar);
+        icons.forEach(function (spec, i) {
+          var btn = noDrag(new lively.morphic.Text(lively.rect(i * (BTN + GAP), 0, BTN, BTN)));
+          btn.textString = spec.glyph || spec.text;
+          var style = {
+            fontSize: spec.glyph ? 13 : 11, textColor: CHAT_TEXT_MUTED,
+            fill: null, borderWidth: 0, align: "center", allowInput: false, selectable: false, clipMode: "hidden", whiteSpaceHandling: "pre", handStyle: "pointer",
+          };
+          if (spec.glyph) style.fontFamily = "'Material Symbols Rounded'";
+          btn.applyStyle(style);
+          btn.toolTip = spec.tip;
+          btn.renderContext().shapeNode.setAttribute("data-room-tool", spec.tip.toLowerCase());
+          if (spec.glyph) {
+            btn.onMouseOver = function () { this.applyStyle({ textColor: ACCENT }); };
+            btn.onMouseOut = function () { this.applyStyle({ textColor: CHAT_TEXT_MUTED }); };
+          }
+          btn.onMouseUp = function (evt) { spec.action(btn); evt.stop(); return true; };
+          toolbar.addMorph(btn);
+        });
+        return toolbar;
+      },
+
+      // Lowercase, accents taken off: so "Cafe" finds "café", as the lounge's search does.
+      _localFold: function (s) {
+        var t = String(s || "");
+        try { t = t.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
+        return t.toLowerCase();
+      },
+
+      // Search the whole chat the shell can read, newest first: every word of the query must be in the message. The shell hands out pages of messages, so this walks them
+      // (at most LOCAL_SEARCH_PAGES pages of LOCAL_SEARCH_PAGE) and says so when older ones were left unread.
+      _localSearch: function (q) {
+        var self = this, token = ++this._localSearchToken, found = [], pages = 0;
+        var words = this._localFold(q).split(/\s+/).filter(function (w) { return w; });
+        this._searchCapped = false;
+        function finish(capped) {
+          self._searchResults = found;
+          self._searchCapped = !!capped;
+          self._renderMessages();
+        }
+        function stale() { return self._roomLeft || !self._searchActive || self._searchQuery !== q || token !== self._localSearchToken; }
+        function page(cursor) {
+          lively.identity.localIdentity.cxChat(self._name, { limit: LOCAL_SEARCH_PAGE, cursor: cursor }, function (err, c) {
+            if (stale()) return;
+            if (err || !c) { self._localNote((err && err.message) || "The search could not read the chat."); return finish(false); }
+            pages++;
+            var hits = (c.postcards || []).map(function (row) { return self._localMessage(row); }).filter(function (m) {
+              var hay = self._localFold(m.text);
+              return words.every(function (w) { return hay.indexOf(w) > -1; });
+            });
+            found = found.concat(hits.reverse());
+            if (c.cursor == null) return finish(false);
+            if (pages >= LOCAL_SEARCH_PAGES) return finish(true);
+            page(c.cursor);
+          });
+        }
+        page(null);
+      },
+
+      // A line at the top of the list when there is something to say that is not a message: the shell's note about what it could not show, a failed read, "No messages
+      // yet.", and, after a search, that older messages were left unread. -> the y below it.
+      _renderLocalInfo: function (y) {
+        var self = this, PAD = 16, lines = [];
+        if (this._localReadError) lines.push("The chat could not be read just now: " + this._localReadError);
+        if (this._localInfo) lines.push(this._localInfo);
+        if (this._searchActive && this._searchCapped) lines.push("Only the newest " + (LOCAL_SEARCH_PAGES * LOCAL_SEARCH_PAGE).toLocaleString() + " messages were searched.");
+        if (!this._searchActive && !this._messages.length && !(this._room && this._room.ephemeral)) lines.push("No messages yet.");
+        lines.forEach(function (line) {
+          var lbl = noDrag(lively.morphic.Text.makeLabel(line, { fontSize: 11, textColor: CHAT_TEXT_MUTED, fixedWidth: true, fixedHeight: true, whiteSpaceHandling: "pre-wrap" }));
+          lbl.eventsAreIgnored = true;
+          var h = 18 * Math.max(1, Math.ceil(line.length * 7.4 / (self._chatW - PAD * 2)));
+          lbl.setExtent(lively.pt(self._chatW - PAD * 2, h));
+          lbl.setPosition(lively.pt(PAD, y));
+          lbl.renderContext().shapeNode.setAttribute("data-room-info", "1");
+          self._msgListBox.addMorph(lbl);
+          y += h + 6;
+        });
+        return y;
+      },
+
+      // The settings window of the cluster (the lounge's own: ClusterSettingsDialog, which asks the shell). When something was changed or archived the room is read again.
+      _localOpenSettings: function () {
+        var self = this;
+        lively.require("lively.identity.ClusterSettingsDialog").toRun(function () {
+          lively.identity.ClusterSettingsDialog.open({
+            address: self._name, name: (self._room && self._room.name) || "",
+            onSaved: function () { self._localReloadRoom(); }, onChanged: function () { self._localReloadRoom(); },
+          });
+        });
+      },
+
+      _localReloadRoom: function () {
+        var self = this;
+        lively.identity.localIdentity.cxRoom(this._name, function (err, r) {
+          if (self._roomLeft || err || !r) return;
+          var was = self._localWritable();
+          self._localSetRoom(r);
+          if (!self._headerBox) return;      // the window was closed while the settings were open
+          self._headerBox.remove();
+          self._buildHeader();
+          if (self._win) self._win.setTitle(self._room.name || "Cluster");
+          if (self._localWritable() !== was) self._localRebuildChat();
+          self._fetchRoomsList();
+          self._loadMessages();
+        });
+      },
+
+      // The rail's rows: the clusters the lounge listed (archived ones are not offered), and this one even when it was opened without a list. The counts are the lounge's at the
+      // time it was opened: they are not read again while the window is open.
+      _localRailRooms: function () {
+        var self = this, list = ((this._localOpts && this._localOpts.rooms) || []).filter(function (e) { return e && (e.archived !== true || e.address === self._name); });
+        var rooms = list.map(function (e) {
+          return { id: e.address, name: e.name, isVideo: !!e.video, isVoice: !!(e.voice || e.video), ephemeral: !!e.ephemeral, participants: [], participantCount: typeof e.members === "number" ? e.members : 0 };
+        });
+        if (!rooms.some(function (x) { return x.id === self._name; }) && this._room) {
+          rooms.unshift({ id: this._name, name: this._room.name, isVideo: this._room.isVideo, isVoice: this._room.isVoice, ephemeral: this._room.ephemeral, participants: [], participantCount: 0 });
+        }
+        return rooms;
       },
 
     },
@@ -4859,13 +5335,26 @@ module("lively.identity.RoomView")
         return controller;
       },
 
+      // LOCAL mode (keo): the room window of a cluster on a host, read and written through the shell (see the controller's "local" category). `address` is the cluster's
+      // address as the shell knows it. opts: { rooms: the lounge's list of this constellation's clusters (entries as cx.rooms gives them, for the rail), parent: the parent
+      // constellation's address (kept for the rail's rows) }. A second call for the same cluster brings its window forward.
+      openLocal: function (address, opts) {
+        var existing = this._find(address, address);
+        if (existing) { existing.showView(); return existing; }
+        var controller = new lively.identity.RoomViewController();
+        this._pending[this._key(address, address)] = controller;
+        controller.openLocal(address, opts || {});
+        return controller;
+      },
+
       // Returns the one shared room/cluster Window, creating it if it was
       // never opened or has since been closed. Content (and the title) is
       // always the caller's job — see _showController.
-      _ensureWindow: function () {
+      _ensureWindow: function (contentW) {
         if (this._win && this._win.owner) return this._win;
         var self = this;
-        var root = new lively.morphic.Box(lively.rect(0, 0, TOTAL_W, TOTAL_H));
+        var W = contentW || TOTAL_W;   // local mode: no members column (the one window is never shared between the two modes: keo has no hosted rooms)
+        var root = new lively.morphic.Box(lively.rect(0, 0, W, TOTAL_H));
         root.applyStyle({ fill: BG_MAIN, borderWidth: 0, clipMode: "hidden" });
         // Window#signalShutdown calls this on close (X button) — dispatches to
         // whichever controller currently owns the content, not a fixed one.
@@ -4900,7 +5389,7 @@ module("lively.identity.RoomView")
           if (rootNode.scrollLeft || rootNode.scrollTop) { rootNode.scrollLeft = 0; rootNode.scrollTop = 0; }
         });
         applyAccentChrome(this._win);
-        _widenWindowChrome(this._win);
+        _widenWindowChrome(this._win, W);
         // Centered on the real, final window size (frame + title bar included,
         // which is bigger than TOTAL_W x TOTAL_H) in the CURRENT viewport —
         // visibleBounds() carries the page scroll offset in its topLeft, and
@@ -4934,7 +5423,7 @@ module("lively.identity.RoomView")
           return;
         }
         if (this._shown && this._shown !== controller) this._shown._onViewReplaced();
-        this._ensureWindow();
+        this._ensureWindow(controller._local ? LOCAL_W : TOTAL_W);
         controller._viewRoot = this._viewRoot;
         controller._win = this._win;
         this._shown = controller;

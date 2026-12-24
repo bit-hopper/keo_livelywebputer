@@ -610,6 +610,18 @@ module("lively.identity.LocalIdentity")
       // read the counts again with cxCard, which the shell does not answer from memory after a reaction.
       //   cxReact(address, post, what, on) -> { address, id, seq, what, on }
       cxReact: function cxReact(address, post, what, on, thenDo) { this._run("cx.react", { address: address, post: post, what: what, on: on }, CEREMONY_TIMEOUT_MS, thenDo); },
+      // A room's CHAT, read flat (shell/keo-cxfeed.js chatPage): every post the shell can open, replies too, OLDEST first, the newest `limit` (at most 100, default 50) of those before `cursor`.
+      // Nothing is asked of the person and no passkey is used; same reading rules as cxFeed.
+      //   cxChat(address, { limit, cursor }) -> { address, postcards: [{ objId, replies, reactions, mine, envelope }], cursor, text, space }
+      //                        `mine` is whether this person wrote the post (the shell compares; the world is not given its own DID to compare with); `envelope.replyTo.objId` names the post it answers;
+      //                        `cursor` is null when nothing older is held; `text` says in words what could not be shown; `space` is the one cxFeed gives
+      cxChat: function cxChat(address, o, thenDo) { o = o || {}; this._run("cx.chat", { address: address, limit: o.limit, cursor: o.cursor }, 90000, thenDo); },
+      // A LINE OF CHAT in a room (shell/keo-cxwrite.js speak). You send WORDS, never a card: the shell makes a plain-text card of them (a paragraph for each line, at most 2000 characters and 40
+      // lines), `replyTo` is the id of the post answered (a row's objId). The shell refuses in words what it can (not a member, a room that keeps no chat, an archived room, a key due or not
+      // held, more than 30 a minute or 1000 a day: the error's message is the sentence) and puts its own question to the person on the FIRST line in a room after signing in (then not again
+      // until sign-out), so the ceremony's timeout applies. The answer is { address, id, seq }: read the chat again with cxChat, which the shell does not answer from memory after a post.
+      //   cxSay(address, text, replyTo) -> { address, id, seq }
+      cxSay: function cxSay(address, text, replyTo, thenDo) { this._run("cx.say", { address: address, text: text, replyTo: replyTo || undefined }, CEREMONY_TIMEOUT_MS, thenDo); },
       loungeGo: function loungeGo(address, thenDo) { this._run("world.go", { kind: "lounge", address: address }, 120000, thenDo || function () {}); },
       profileEnvelope: function profileEnvelope(thenDo) {
         var user = lively.identity.did.currentUser();
