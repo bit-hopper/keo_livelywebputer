@@ -588,6 +588,12 @@ module("lively.identity.AmbientPresencePanel")
           document.addEventListener("visibilitychange", this._visibilityHandler);
         }
         lively.identity.AmbientPresencePanel._loadStatus();
+        // _loadStatus paints through NS._panel, which open() sets only AFTER createMorph() (and so this onLoad) has returned: at this
+        // moment it is null, so the paint is skipped. Since a stored status is marked explicit, update() below leaves the badge alone
+        // too, and the status line and the dot stayed blank after every reload and every sign-in. Paint the held status here, on this
+        // panel, whatever NS._panel is. (An untouched default is painted by update() as before.)
+        var NS = lively.identity.AmbientPresencePanel;
+        if (NS._explicitStatusSet && NS._status) this._paintStatus(NS._status);
         this.update();
       },
 
@@ -1329,6 +1335,13 @@ module("lively.identity.AmbientPresencePanel")
         // viewport).
         var x = boxPos.x - W - 8;
         var y = boxPos.y + rowPos.y;
+        // The flyout is taller (180) than the rows below the first and the picker stands just above a panel that is 12 px from the
+        // window's bottom edge, so a flyout that starts at its row ran off the bottom for Do Not Disturb (by 14 px) and Invisible
+        // (by 58 px), and its last choices could not be clicked. Keep it inside the window, with the panel's own 12 px margin; it still
+        // overlaps its row, so the pointer can go straight left from the row into it. Same page coordinates as boxPos, which is
+        // fixed-positioned (World#visibleBounds is what alignInWorld uses for the panel itself).
+        var wb = $world.visibleBounds(), EDGE = 12;
+        y = Math.max(wb.top() + EDGE, Math.min(y, wb.bottom() - EDGE - H));
 
         var sub = new lively.morphic.Box(lively.rect(x, y, W, H));
         sub.isEpiMorph = true;
