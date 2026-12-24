@@ -380,7 +380,8 @@ module("lively.identity.ConstellationLounge")
         // cluster whose details are open. `signed` is whether the person asked the host for the private clusters they may see too (that asks the shell's question).
         // `make` is the "New cluster" form while it is open (null otherwise): what has been typed and chosen, whether the shell's question is open (busy) and the shell's sentence about a
         // refusal. `madeNote` is the line shown above the grid after a cluster was made.
-        this._localRooms = { state: "idle", entries: [], next: null, signed: false, busy: false, note: "", looks: {}, detail: null, madeNote: "", madeWarn: false };
+        this._localRooms = { state: "idle", entries: [], next: null, signed: false, busy: false, note: "", looks: {}, detail: null, madeNote: "", madeWarn: false,
+          archivedOpen: false, restoring: null, restoreNote: "" };      // the folded "Archived" row (managers' signed list only), the cluster whose Restore waits for the shell, its sentence
         this._clustersTimer = null;
       },
     },
@@ -2693,7 +2694,7 @@ module("lively.identity.ConstellationLounge")
       // asked of the person. A cluster whose read fails just has no title on its card; its page says why when it is opened. The panel is drawn again as the answers come.
       _fetchLocalLooks: function () {
         var self = this, st = this._localRooms, running = 0;
-        var todo = st.entries.slice(0, CLUSTER_LOOKS_MAX).filter(function (e) { return !st.looks[e.address]; });
+        var todo = st.entries.filter(function (e) { return e.archived !== true; }).slice(0, CLUSTER_LOOKS_MAX).filter(function (e) { return !st.looks[e.address]; });
         todo.forEach(function (e) { st.looks[e.address] = { lookState: "asking" }; });
         function pump() {
           while (running < 3 && todo.length) {
@@ -2808,7 +2809,8 @@ module("lively.identity.ConstellationLounge")
       _openClusterSettings: function (entry) {
         var self = this;
         lively.require("lively.identity.ClusterSettingsDialog").toRun(function () {
-          lively.identity.ClusterSettingsDialog.open({ address: entry.address, name: entry.name, onSaved: function (r) { self._clusterChanged(entry, r); } });
+          lively.identity.ClusterSettingsDialog.open({ address: entry.address, name: entry.name, onSaved: function (r) { self._clusterChanged(entry, r); },
+            onChanged: function (r) { self._clusterArchiveChanged(entry, r); } });
         });
       },
 
@@ -2957,6 +2959,8 @@ module("lively.identity.ConstellationLounge")
         }
         var y = lastRow === 0 ? 46 : rows[lastRow].y + NEW_ROOM_BTN_H + 10;
         var ink = Color.rgb(110, 110, 118), warn = Color.rgb(150, 95, 10);
+        // archived clusters are in the managers' signed list only; they are not cards of the grid but a folded row below it
+        var live = st.entries.filter(function (e) { return e.archived !== true; }), arch = st.entries.filter(function (e) { return e.archived === true; });
         if (st.note) y = this._clusterText(box, st.note, PAD, y, w - PAD * 2, { color: warn, gap: 10 });
         if (st.madeNote) y = this._clusterText(box, st.madeNote, PAD, y, w - PAD * 2, { color: st.madeWarn ? warn : Color.rgb(30, 110, 60), bold: !st.madeWarn, gap: 10 });
 
@@ -2968,18 +2972,20 @@ module("lively.identity.ConstellationLounge")
           this._finishClusterButton(retry);
           return;
         }
-        if (!st.entries.length) {
+        if (!live.length) {
           var priv = this._space && this._space.isPrivate;
-          var none = st.signed ? "There are no clusters here that you may see yet."
+          var none = arch.length ? "No clusters are on the list right now."
+            : st.signed ? "There are no clusters here that you may see yet."
             : priv ? "The clusters of a private constellation are listed only to the people in them. Press Show my private clusters to ask the host which ones you may see."
             : "No clusters yet.";
-          this._clusterText(box, none, PAD, y, w - PAD * 2, { color: ink });
+          y = this._clusterText(box, none, PAD, y, w - PAD * 2, { color: ink, gap: 12 });
+          if (arch.length) this._renderArchivedRow(box, w, PAD, y, arch);
           return;
         }
         if (st.signed) y = this._clusterText(box, "Showing the private clusters you may see as well.", PAD, y, w - PAD * 2, { color: ink, gap: 8 });
 
         // Pinned ones first (a pin is part of a cluster's look, so it is known only once that has been read), otherwise the host's order.
-        var order = st.entries.map(function (e, i) { var l = st.looks[e.address]; return { e: e, i: i, pin: !!(l && l.lookState === "open" && l.look && l.look.pinned) }; });
+        var order = live.map(function (e, i) { var l = st.looks[e.address]; return { e: e, i: i, pin: !!(l && l.lookState === "open" && l.look && l.look.pinned) }; });
         order.sort(function (a, b) { return (b.pin - a.pin) || (a.i - b.i); });
         var contentW = w - PAD * 2, GAP = ROOM_CARD_GAP;
         var cols = Math.max(1, Math.floor((contentW + GAP) / (CLUSTER_CARD_MIN_W + GAP)));
@@ -3002,7 +3008,100 @@ module("lively.identity.ConstellationLounge")
           more.setPosition(lively.pt(PAD, y));
           box.addMorph(more);
           this._finishClusterButton(more);
+          y += NEW_ROOM_BTN_H + 12;
         }
+        if (arch.length) this._renderArchivedRow(box, w, PAD, y, arch);
+      },
+
+      // The folded "Archived (n)" row under the grid, for an owner or an admin (the host lists archived clusters to them only, in the signed list). Opened, each archived cluster is a
+      // row with its name, its people and a green Restore; a press on the row opens its page (read-only). Restoring asks the shell, which asks the person.
+      _renderArchivedRow: function (box, w, PAD, y, arch) {
+        var self = this, st = this._localRooms, contentW = w - PAD * 2;
+        var head = new lively.morphic.Text(lively.rect(PAD - 4, y, contentW + 8, 24), (st.archivedOpen ? "\u25be " : "\u25b8 ") + "Archived (" + arch.length + ")");
+        head.applyStyle({ allowInput: false, selectable: false, fontSize: 10.5, fontWeight: "bold", textColor: Color.rgb(90, 90, 98), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0, handStyle: "pointer" });
+        noDrag(head);
+        head.onMouseDown = function () { st.archivedOpen = !st.archivedOpen; self._renderLocalClusters(); };
+        box.addMorph(head);
+        var hn = head.renderContext().shapeNode;
+        hn.setAttribute("data-cluster-archived-toggle", "1");
+        hn.setAttribute("role", "button");
+        hn.setAttribute("aria-expanded", st.archivedOpen ? "true" : "false");
+        y += 30;
+        if (!st.archivedOpen) return;
+        y = this._clusterText(box, "Archived clusters are read-only and are listed to their owners and admins only. Nothing in them is deleted.", PAD, y, contentW, { pt: 9, color: Color.rgb(110, 110, 118), gap: 8 });
+        if (st.restoreNote) y = this._clusterText(box, st.restoreNote, PAD, y, contentW, { color: Color.rgb(150, 95, 10), gap: 8 });
+        arch.forEach(function (e) {
+          var ROW_H = NEW_ROOM_BTN_H + 16;
+          var row = noDrag(new lively.morphic.Box(lively.rect(PAD, y, contentW, ROW_H)));
+          row.setFill(Color.white);
+          row.applyStyle({ borderWidth: 0, borderRadius: 10 });
+          box.addMorph(row);
+          var rn = row.renderContext().shapeNode;
+          rn.style.boxShadow = "inset 0 0 0 1px #d9dce1";
+          rn.style.cursor = "pointer";
+          rn.setAttribute("data-cluster-archived", e.name);
+          rn.setAttribute("role", "button");
+          rn.setAttribute("aria-label", "Archived cluster " + e.name);
+          var people = e.members + (e.members === 1 ? " person" : " people");
+          var btn = self._buildClusterButton(st.restoring === e.address ? "Restoring…" : "Restore", function () { self._restoreCluster(e); }, true);
+          var bw = btn.getExtent().x, textW = Math.max(60, contentW - bw - 36);
+          self._clusterText(row, e.name, 12, 5, textW, { pt: 10.5, bold: true, oneLine: true, color: Color.rgb(40, 40, 46), lineH: 20, gap: 0 });
+          self._clusterText(row, people + " · archived", 12, 24, textW, { pt: 8.5, oneLine: true, lineH: 14, gap: 0 });
+          btn.setPosition(lively.pt(contentW - bw - 8, 8));
+          row.addMorph(btn);
+          self._finishClusterButton(btn);
+          btn.renderContext().shapeNode.setAttribute("data-cluster-restore", e.name);
+          // The page opens from a transparent area over the words only, beside Restore and not under it: mouse dispatch is capture-first, so a press on a button inside a
+          // morph that takes presses itself would reach the morph first, and a position test to tell them apart goes wrong when the panel is scrolled (the DOM scroll is not in
+          // the morphs' coordinates).
+          var hit = noDrag(new lively.morphic.Box(lively.rect(0, 0, Math.max(40, contentW - bw - 20), ROW_H)));
+          hit.applyStyle({ fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+          hit.onMouseDown = function () { self._openClusterDetail(e); };
+          row.addMorph(hit);
+          hit.renderContext().shapeNode.style.cursor = "pointer";
+          y += ROW_H + 8;
+        });
+      },
+
+      // Restore, from the row or the page: the shell asks the person (LocalIdentity cxArchive), writes one event in the cluster's log and the list is read again. What the shell
+      // or the host says about a refusal stays under the Archived heading (or under the button on the page).
+      _restoreCluster: function (entry) {
+        var self = this, st = this._localRooms;
+        if (st.restoring) return;
+        st.restoring = entry.address;
+        st.restoreNote = "";
+        var d = st.detail;
+        if (d) d.restoreNote = "";
+        this._renderLocalClusters();
+        lively.identity.localIdentity.cxArchive({ address: entry.address, archived: false }, function (err, r) {
+          st.restoring = null;
+          if (!self._spacesBox || !self._spacesBox.world()) return;      // the lounge was left while the question was open
+          if (err || !r) {
+            var msg = (err && err.message) || "The cluster was not restored.";
+            if (st.detail) st.detail.restoreNote = msg; else st.restoreNote = msg;
+            return self._renderLocalClusters();
+          }
+          self._clusterArchiveChanged(entry, r);
+        });
+      },
+
+      // An archive or a restore went through (from the settings window's Danger zone or from Restore): what was held of that cluster is let go, the page (if it was open) is left
+      // and the list is read again. The signed read comes first because an archived cluster is in no other list, and the host's certificate is held by now.
+      _clusterArchiveChanged: function (entry, r) {
+        var self = this, st = this._localRooms;
+        if (!this._spacesBox || !this._spacesBox.world()) return;
+        delete st.looks[entry.address];
+        st.detail = null;
+        st.restoreNote = "";
+        st.madeNote = (r && r.archived ? "Archived " : "Restored ") + entry.name + ".";
+        st.madeWarn = false;
+        this._spacesBox.renderContext().shapeNode.scrollTop = 0;
+        this._renderLocalClusters();
+        var tries = 0;
+        (function reload() {
+          if (st.busy && tries++ < 40) return void setTimeout(reload, 250);
+          self._loadLocalRooms(true, null);
+        })();
       },
 
       // One card of the grid at (x, y), w wide. -> { card, h }: the height its content needs (the caller makes a row's cards equally tall).
@@ -3110,7 +3209,7 @@ module("lively.identity.ConstellationLounge")
 
       // The page about one cluster, in the place of the grid: what the host listed and what its own log says (cx.room), in words. Read-only.
       _renderClusterDetail: function (box, w, PAD) {
-        var self = this, d = this._localRooms.detail, r = d.room;
+        var self = this, st0 = this._localRooms, d = st0.detail, r = d.room;
         // the host's latest list entry for it (its people count changes when somebody joins), else the one that was pressed
         var e = this._localRooms.entries.filter(function (x) { return x.address === d.entry.address; })[0] || d.entry;
         this._clusterBackLink(box, PAD, function () { self._closeClusterDetail(); });
@@ -3152,7 +3251,21 @@ module("lively.identity.ConstellationLounge")
         }
         // Where this person stands: in it already, or how they may join. The host refuses a Join from somebody who is not in the constellation the cluster belongs to, so
         // the button is offered only to a member of that one (the lounge's own space says whether this person is).
-        if (r && d.member !== null) {
+        // An archived cluster is read-only: nobody joins, posts or calls in it. Its managers may restore it from here.
+        var archived = !!(r && r.archived === true);
+        if (archived) {
+          yy = this._clusterText(card, "This cluster is archived. It is read-only: nobody can post, join or call in it, and it is not on the cluster list. What was written before stays as it was.", PAD, yy + 4, inW, { color: Color.rgb(150, 95, 10), bold: true, gap: 8 });
+          if (r.manage === true) {
+            var rb = this._buildClusterButton(st0.restoring === e.address ? "Restoring…" : "Restore cluster", function () { self._restoreCluster(e); }, true);
+            rb.setPosition(lively.pt(PAD, yy));
+            card.addMorph(rb);
+            this._finishClusterButton(rb);
+            rb.renderContext().shapeNode.setAttribute("data-cluster-restore", e.name);
+            yy += NEW_ROOM_BTN_H + 12;
+          }
+          if (d.restoreNote) yy = this._clusterText(card, d.restoreNote, PAD, yy, inW, { color: Color.rgb(150, 95, 10), gap: 6 });
+        }
+        if (r && d.member !== null && !archived) {
           var parentName = "c/" + r.parent, inParent = !!(this._space && this._space.member === true);
           if (d.member === true) yy = this._clusterText(card, "You are in this cluster.", PAD, yy + 4, inW, { bold: true, color: dark, gap: 6 });
           else if (r.join !== "open") yy = this._clusterText(card, "This cluster is joined by invitation: ask an owner or an admin to add you.", PAD, yy + 4, inW, { color: inkSoft, gap: 6 });
@@ -3169,7 +3282,7 @@ module("lively.identity.ConstellationLounge")
         }
         // A call (sound only for now): offered to a member of a private cluster that has voice. The button only ASKS the shell, which refuses in words what cannot be done and
         // otherwise raises its own panel, where the person clicks Join before anything is captured; whatever it says is drawn under the button.
-        var callable = !!(r && r.voice && r.sealed && d.member === true);
+        var callable = !!(r && r.voice && r.sealed && d.member === true && !archived);
         if (callable) {
           var cb = new lively.morphic.Button(lively.rect(PAD, yy + 6, 112, 30));
           card.addMorph(cb);
@@ -3178,7 +3291,7 @@ module("lively.identity.ConstellationLounge")
           cb.renderContext().shapeNode.setAttribute("data-cluster-call", "1");
           cb.onMouseDown = function () { self._startClusterCall(); };
           yy += 42;
-        } else if (r && r.voice && !r.sealed) {
+        } else if (r && r.voice && !r.sealed && !archived) {
           yy = this._clusterText(card, "Calls are only made in private clusters for now.", PAD, yy + 4, inW, { color: inkSoft, gap: 6 });
         }
         if (d.callNote) yy = this._clusterText(card, d.callNote, PAD, yy, inW, { color: Color.rgb(150, 95, 10), gap: 6 });

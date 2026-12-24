@@ -6,7 +6,7 @@
  * LocalIdentity.cxRoomSet, the shell's cx.roomset, and asks the person NOTHING of its own: the shell's question is part of the act, and everything the shell can refuse it
  * refuses in words before that question, which this window shows above its buttons.
  *
- * Two tabs, as pills like the profile card's:
+ * Three tabs, as pills like the profile card's (the last one red):
  *   Looks  the name the cluster is shown under (its title, at most 80 characters: the cluster's address does not change), the line about what is going on (at most 40),
  *          and whether it is pinned. In a private cluster these are sealed with the cluster's key; in one that is not private they are written in the clear, and the
  *          window says which.
@@ -14,17 +14,23 @@
  *          it is decided when the cluster is made.
  * The shell wants everything stated every time (a setting left out is cleared), so one Save sends both tabs; what was typed on one tab is kept while the other is looked at.
  *
- * Not here yet: a header picture, archiving and deleting. The host has no operation for them, so nothing is drawn for them.
+ *   Danger zone  archiving the cluster and, once archived, restoring it (LocalIdentity.cxArchive, the shell's cx.archive; the shell's question is part of the act, as for Save).
+ *          An archived cluster is off the cluster list and read-only; nothing is deleted and an owner or an admin can restore it. There is no permanent delete: the cluster is
+ *          part of its constellation's signed log, and the tab says so. Nothing on this tab needs Save, and it needs no key, so it works for a private cluster whose key this
+ *          device does not hold. While the cluster is archived the Looks and Rules tabs are dimmed, with the sentence that says why, and Save is off.
+ *
+ * Not here yet: a header picture.
  *
  * A private cluster whose key this device does not hold cannot be read or changed: its fields are dimmed, the window says why and Save is off.
  *
  * Look: a morphic Window like ClusterMakeDialog (Arial 12 px, a light body, a white title), its frame in the green of the Clusters pill.
  *
  * Opened with lively.identity.ClusterSettingsDialog.open({ address, name, onSaved }): `address` is the cluster's address as the shell knows it, `name` its name for the
- * title, `onSaved(result)` is called with the shell's answer when the change was sent (the window is closed by then). A second call for the same cluster brings the window
+ * title, `onSaved(result)` is called with the shell's answer when the change was sent (the window is closed by then), `onChanged(result)` the same after an archive or a restore
+ * (the answer is { address, archived, id, seq }). A second call for the same cluster brings the window
  * forward.
  *
- * Dependencies: lively.identity.LocalIdentity (cxRoom, cxRoomSet)
+ * Dependencies: lively.identity.LocalIdentity (cxRoom, cxRoomSet, cxArchive)
  */
 
 module("lively.identity.ClusterSettingsDialog")
@@ -36,6 +42,8 @@ module("lively.identity.ClusterSettingsDialog")
   .toRun(function () {
     var GREEN = Color.rgb(46, 160, 90), GREEN_CSS = "#2ea05a";
     var SAVE_CSS = "#2f9e5b", SAVE_HOVER_CSS = "#278a4d";
+    // The Danger zone tab is red (the owner's choice): a red fill with white words when it is the one shown, white with a red ring and red words when it is not.
+    var RED = Color.rgb(200, 55, 45), RED_CSS = "#c8372d", RED_RING_CSS = "#e3a39e", RED_INK = Color.rgb(155, 44, 32);
     var BODY_W = 574, PAD = 18, ROW_GAP = 14, PILL_H = 28, BTN_H = 30, TAB_W = 124;
     var INNER_W = BODY_W - PAD * 2;
     var MAX_TITLE = 80, MAX_ACTIVITY = 40;
@@ -133,6 +141,7 @@ module("lively.identity.ClusterSettingsDialog")
           this._room = null;
           this._why = "";
           this._tab = "looks";
+          this._archived = false;
           this._v = { title: "", activity: "", pinned: false, media: "chat", join: "invite", ephemeral: false };
           this._fields = {};
           this._counters = {};
@@ -155,6 +164,7 @@ module("lively.identity.ClusterSettingsDialog")
             if (!self._win || !self._win.world()) return;      // closed meanwhile
             if (err || !r) { self._st = "error"; self._why = (err && err.message) || "This cluster could not be read."; self._render(); return; }
             self._room = r;
+            self._archived = r.archived === true;
             var v = self._v;
             v.media = r.video ? "video" : r.voice ? "voice" : "chat";
             v.join = r.join === "open" ? "open" : "invite";
@@ -182,14 +192,14 @@ module("lively.identity.ClusterSettingsDialog")
           });
         },
 
-        // A tab: a pill 124 wide, filled green when it is the one shown.
-        _tabPill: function (content, x, y, label, on, key, onClick) {
+        // A tab: a pill 124 wide, filled green when it is the one shown (red for the Danger zone: `danger`).
+        _tabPill: function (content, x, y, label, on, key, onClick, danger) {
           var b = noDrag(new lively.morphic.Box(lively.rect(x, y, TAB_W, PILL_H)));
-          b.setFill(on ? GREEN : Color.white);
+          b.setFill(on ? (danger ? RED : GREEN) : Color.white);
           b.applyStyle({ borderWidth: 0, borderRadius: PILL_H / 2 });
           var t = new lively.morphic.Text(lively.rect(0, 5, TAB_W, 18), label);
           t.applyStyle({ allowInput: false, selectable: false, fontFamily: FONT, fontSize: 9, fontWeight: on ? "bold" : "normal", align: "center",
-            textColor: on ? Color.white : Color.rgb(90, 90, 98), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+            textColor: on ? Color.white : danger ? RED_INK : Color.rgb(90, 90, 98), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
           t.eventsAreIgnored = true;
           noDrag(t);
           b.addMorph(t);
@@ -197,8 +207,8 @@ module("lively.identity.ClusterSettingsDialog")
           content.addMorph(b);
           var node = b.renderContext().shapeNode;
           node.style.cursor = "pointer";
-          node.style.background = on ? GREEN_CSS : "#fff";
-          node.style.boxShadow = on ? "none" : "inset 0 0 0 1px #dedee4";
+          node.style.background = on ? (danger ? RED_CSS : GREEN_CSS) : "#fff";
+          node.style.boxShadow = on ? "none" : "inset 0 0 0 1px " + (danger ? RED_RING_CSS : "#dedee4");
           node.setAttribute("data-cset", "tab-" + key);
           node.setAttribute("role", "tab");
           node.setAttribute("aria-selected", on ? "true" : "false");
@@ -353,14 +363,15 @@ module("lively.identity.ClusterSettingsDialog")
         },
 
         // A round button: white with an inset grey ring, or (primary) green with white words, or (disabled) a flat grey that takes no press. -> the box, placed by the caller.
-        _button: function (label, onClick, primary, disabled) {
+        // `ink` (a colour, optional) is the words' colour of a quiet button: the Danger zone's Archive button has red words.
+        _button: function (label, onClick, primary, disabled, ink) {
           var W = Math.ceil(textWidth(label, 12, !!primary)) + (primary ? 40 : 36);
           var box = noDrag(new lively.morphic.Box(lively.rect(0, 0, W, BTN_H)));
           box.setFill(disabled ? Color.rgb(190, 198, 193) : primary ? GREEN : Color.white);
           box.applyStyle({ borderWidth: 0, borderRadius: BTN_H / 2 });
           var t = new lively.morphic.Text(lively.rect(0, 6, W, 18), label);
           t.applyStyle({ allowInput: false, selectable: false, fontFamily: FONT, fontSize: 9, fontWeight: primary ? "bold" : "normal", align: "center",
-            textColor: primary ? Color.white : Color.rgb(70, 70, 70), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
+            textColor: primary ? Color.white : ink || Color.rgb(70, 70, 70), fill: Color.rgba(0, 0, 0, 0), borderWidth: 0 });
           t.eventsAreIgnored = true;
           noDrag(t);
           box.addMorph(t);
@@ -449,6 +460,35 @@ module("lively.identity.ClusterSettingsDialog")
           return y;
         },
 
+        // The Danger zone: archive (or, when it is archived, restore) and why there is no delete. The press only asks the shell, which asks the person.
+        _drawDanger: function (form) {
+          var self = this, y = 0;
+          function put(label, onClick, primary, ink, key) {
+            var btn = self._button(self._busy ? (self._archived ? "Restoring…" : "Archiving…") : label, onClick, primary, self._busy, ink);
+            btn.setPosition(lively.pt(PAD, y));
+            form.addMorph(btn);
+            self._finishButton(btn, primary, self._busy);
+            btn.renderContext().shapeNode.setAttribute("data-cset", key);
+            y += BTN_H + ROW_GAP;
+          }
+          if (this._archived) {
+            y = text(form, "Restore this cluster", PAD, y, INNER_W, { bold: true, gap: 4 });
+            y = text(form, "This cluster is archived. It is off the cluster list and read-only: nobody can post, join or call in it. Restoring puts it back on the list as it was.",
+              PAD, y, INNER_W, { pt: 7.875, color: SOFT, lineH: 14, gap: ROW_GAP });
+            put("Restore cluster", function () { self._archive(false); }, true, null, "restore");
+          } else {
+            y = text(form, "Archive this cluster", PAD, y, INNER_W, { bold: true, gap: 4 });
+            y = text(form, "An archived cluster leaves the cluster list and becomes read-only: nobody can post, join or call in it. Nothing is deleted, what was written stays as it was, and an owner or an admin can restore it at any time.",
+              PAD, y, INNER_W, { pt: 7.875, color: SOFT, lineH: 14, gap: ROW_GAP });
+            put("Archive cluster", function () { self._archive(true); }, false, RED_INK, "archive");
+          }
+          y = this._divider(form, y);
+          y = text(form, "There is no permanent delete", PAD, y, INNER_W, { bold: true, gap: 4 });
+          y = text(form, "A cluster is part of its constellation's signed record, which cannot be rewritten, so it cannot be taken out. Archiving is how to put one away.",
+            PAD, y, INNER_W, { pt: 7.875, color: SOFT, lineH: 14 });
+          return y;
+        },
+
         // The whole content is drawn again after each choice; the window is sized to it.
         _render: function () {
           var self = this, content = this._content(), st = this._st;
@@ -463,6 +503,7 @@ module("lively.identity.ClusterSettingsDialog")
           // the tabs
           this._tabPill(content, PAD, y, "Looks", this._tab === "looks", "looks", function () { self._switchTab("looks"); });
           this._tabPill(content, PAD + TAB_W + 8, y, "Rules", this._tab === "rules", "rules", function () { self._switchTab("rules"); });
+          this._tabPill(content, PAD + (TAB_W + 8) * 2, y, "Danger zone", this._tab === "danger", "danger", function () { self._switchTab("danger"); }, true);
           y += PILL_H + ROW_GAP;
 
           // the tab's body, in a box of its own so it can be dimmed as a whole
@@ -474,8 +515,9 @@ module("lively.identity.ClusterSettingsDialog")
           if (st === "loading") fh = text(form, "Reading this cluster…", PAD, 0, INNER_W, { color: SOFT });
           else if (st === "error") fh = text(form, this._why, PAD, 0, INNER_W, { color: WARN_INK });
           else {
-            fh = this._tab === "rules" ? this._drawRules(form) : this._drawLooks(form);
-            if (st === "wait") {
+            fh = this._tab === "danger" ? this._drawDanger(form) : this._tab === "rules" ? this._drawRules(form) : this._drawLooks(form);
+            // dimmed: a private cluster whose key is not here (its settings cannot be read) or an archived one (it cannot be changed); the Danger zone needs neither
+            if (this._tab !== "danger" && (st === "wait" || this._archived)) {
               var fn = form.renderContext().shapeNode;
               fn.style.opacity = "0.45";
               fn.style.pointerEvents = "none";
@@ -487,7 +529,8 @@ module("lively.identity.ClusterSettingsDialog")
           y += this._formH + ROW_GAP;
 
           // what the shell (or the key) said, in a soft box
-          var message = st === "wait" ? this._why : this._note;
+          var onDanger = this._tab === "danger";
+          var message = onDanger ? this._note : st === "wait" ? this._why : this._archived ? "Restore this cluster to change its settings. Its Danger zone tab has the button." : this._note;
           if (message) {
             var lines = Math.max(1, Math.ceil(textWidth(message, 12, false) * 1.06 / (INNER_W - 32)));
             var nh = lines * 18 + 16;
@@ -498,7 +541,7 @@ module("lively.identity.ClusterSettingsDialog")
             text(nbx, message, 16, 8, INNER_W - 32, { color: WARN_INK });
             nbx.renderContext().shapeNode.setAttribute("data-cset", "note");
             nbx.renderContext().shapeNode.setAttribute("role", "alert");
-            if (st !== "wait") this._noteMorph = nbx;
+            if (message === this._note) this._noteMorph = nbx;
             y += nh + ROW_GAP;
           }
 
@@ -509,20 +552,32 @@ module("lively.identity.ClusterSettingsDialog")
           rule.eventsAreIgnored = true;
           content.addMorph(rule);
           y += 13;
-          var canSave = st === "ready" && !this._busy;
-          var save = this._button(this._busy ? "Saving…" : "Save changes", function () { self._save(); }, true, st !== "ready");
-          var cancel = this._button("Cancel", function () { self.close(); }, false, false);
-          var sw = save.getExtent().x, cw = cancel.getExtent().x;
-          save.setPosition(lively.pt(BODY_W - PAD - sw, y));
-          content.addMorph(save);
-          this._finishButton(save, true, st !== "ready");
-          save.renderContext().shapeNode.setAttribute("data-cset", "save");
-          cancel.setPosition(lively.pt(BODY_W - PAD - sw - 8 - cw, y));
-          content.addMorph(cancel);
-          this._finishButton(cancel, false, false);
-          cancel.renderContext().shapeNode.setAttribute("data-cset", "cancel");
-          text(content, st === "wait" ? "Nothing can be saved until this device holds the key." : "You will be asked once before anything is sent.", PAD, y + 1,
-            BODY_W - PAD * 2 - sw - cw - 8 - 12, { pt: 7.875, italic: true, color: SOFT, lineH: 14 });
+          var saveOff = st !== "ready" || this._archived, hint, btnsW;
+          if (onDanger) {
+            // nothing on this tab needs Save: one button that closes the window
+            var closeBtn = this._button("Close", function () { self.close(); }, false, false);
+            btnsW = closeBtn.getExtent().x;
+            closeBtn.setPosition(lively.pt(BODY_W - PAD - btnsW, y));
+            content.addMorph(closeBtn);
+            this._finishButton(closeBtn, false, false);
+            closeBtn.renderContext().shapeNode.setAttribute("data-cset", "close");
+            hint = "You will be asked once before anything is sent. Nothing on this tab needs Save.";
+          } else {
+            var save = this._button(this._busy ? "Saving…" : "Save changes", function () { self._save(); }, true, saveOff);
+            var cancel = this._button("Cancel", function () { self.close(); }, false, false);
+            var sw = save.getExtent().x, cw = cancel.getExtent().x;
+            btnsW = sw + cw + 8;
+            save.setPosition(lively.pt(BODY_W - PAD - sw, y));
+            content.addMorph(save);
+            this._finishButton(save, true, saveOff);
+            save.renderContext().shapeNode.setAttribute("data-cset", "save");
+            cancel.setPosition(lively.pt(BODY_W - PAD - sw - 8 - cw, y));
+            content.addMorph(cancel);
+            this._finishButton(cancel, false, false);
+            cancel.renderContext().shapeNode.setAttribute("data-cset", "cancel");
+            hint = this._archived ? "Nothing can be saved while the cluster is archived." : st === "wait" ? "Nothing can be saved until this device holds the key." : "You will be asked once before anything is sent.";
+          }
+          text(content, hint, PAD, y + 1, BODY_W - PAD * 2 - btnsW - 12, { pt: 7.875, italic: true, color: SOFT, lineH: 14 });
           y += BTN_H + PAD - 2;
 
           this._height = y;
@@ -546,10 +601,30 @@ module("lively.identity.ClusterSettingsDialog")
           }
         },
 
+        // Archive or restore: the shell asks the person first and sends one signed event; no key is needed, so this works in the "wait" state too. The window closes on success
+        // and `onChanged` is told, so the lounge reads the list again; whatever the shell says about a refusal is shown in the box above the buttons.
+        _archive: function (toArchived) {
+          var self = this, o = this._o;
+          if (this._busy || (this._st !== "ready" && this._st !== "wait")) return;
+          this._busy = true;
+          this._note = "";
+          this._render();
+          lively.identity.localIdentity.cxArchive({ address: o.address, archived: toArchived === true }, function (err, r) {
+            self._busy = false;
+            if (err || !r) {
+              self._note = (err && err.message) || (toArchived ? "The cluster was not archived." : "The cluster was not restored.");
+              if (self._win && self._win.world()) self._render();
+              return;
+            }
+            self.close();
+            if (typeof o.onChanged === "function") o.onChanged(r);
+          });
+        },
+
         // Send everything, as the shell wants it: the three settings, who may join, and the look with only the fields that have something in them
         _save: function () {
           var self = this, o = this._o, v = this._v;
-          if (this._busy || this._st !== "ready") return;
+          if (this._busy || this._st !== "ready" || this._archived) return;
           this._readFields();
           this._busy = true;
           this._note = "";

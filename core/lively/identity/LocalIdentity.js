@@ -546,11 +546,13 @@ module("lively.identity.LocalIdentity")
       cxCard: function cxCard(address, id, thenDo) { this._run("cx.card", { address: address, id: id }, 90000, thenDo); },
       cxReplies: function cxReplies(address, id, o, thenDo) { o = o || {}; this._run("cx.replies", { address: address, id: id, limit: o.limit, cursor: o.cursor }, 90000, thenDo); },
       // The rooms ("clusters") of a constellation, to look at (shell/keo-hostclient.js rooms and keo-cxfeed.js room). Neither changes anything.
-      //   cxRooms(address, { mine, after, limit }) -> { address, signed, entries: [{ address, name, members, join, sealed, history, voice, video, ephemeral }], next }
+      //   cxRooms(address, { mine, after, limit }) -> { address, signed, entries: [{ address, name, members, join, sealed, history, voice, video, ephemeral, archived? }], next }
+      //                        `archived: true` is on an entry only in a signed answer, and only for a room the person may restore (an owner or an admin of it): archived rooms are in no other list
       //                        `mine` false or left out lists the rooms anybody may see: plain reads, nothing asked of the person. `mine: true` asks the host, in the person's
       //                        name, for the private ones they may see too: the shell puts a question first only while no certificate for that host is held, and the passkey
       //                        follows that, so it uses the ceremony's timeout. `next` is where the next page starts (null at the end).
-      //   cxRoom(address)                    -> { address, parent, join, sealed, voice, video, ephemeral, look, lookState: "none" | "open" | "wait" | "broken", why?, manage }
+      //   cxRoom(address)                    -> { address, parent, join, sealed, voice, video, ephemeral, look, lookState: "none" | "open" | "wait" | "broken", why?, manage, archived? }
+      //                        `archived: true` only when the room is archived (read-only: nobody may post, join or call in it)
       //                        `manage` is whether the person is an owner or an admin of this room (a screen offers the settings gear only then; the shell refuses anybody else)
       //                        one room's settings and look, read from its own log; a private room's look is opened with the key this device holds ("wait" when it holds none)
       cxRooms: function cxRooms(address, o, thenDo) { o = o || {}; this._run("cx.rooms", { address: address, mine: o.mine === true, after: o.after, limit: o.limit }, o.mine === true ? CEREMONY_TIMEOUT_MS : 60000, thenDo); },
@@ -566,6 +568,12 @@ module("lively.identity.LocalIdentity")
       //                        EVERYTHING is stated each time: a flag or a look field left out is off or cleared. Only an owner or an admin of the room may; a private room's key
       //                        must be held on this device and none due. Every refusal the shell can see comes back in words with nothing asked.
       cxRoomSet: function cxRoomSet(args, thenDo) { this._run("cx.roomset", args || {}, CEREMONY_TIMEOUT_MS, thenDo); },
+      // Putting a room ("cluster") away, and bringing it back (a question from the shell, then at most one passkey: the ceremony's timeout).
+      //   cxArchive({ address, archived: true | false }) -> { address, archived, id, seq }
+      //                        An archived room leaves every list but its managers' signed one and becomes read-only (nobody posts, joins or calls in it); nothing is deleted and an
+      //                        owner or an admin may restore it. Only an owner or an admin of the room may do either, and only a change (archiving what is archived is refused in
+      //                        words). No key is needed. There is no permanent delete.
+      cxArchive: function cxArchive(args, thenDo) { this._run("cx.archive", args || {}, CEREMONY_TIMEOUT_MS, thenDo); },
       // A call in a private constellation or room (shell/keo-cxcall.js, sound only). cxCall(address) only ASKS: the shell refuses in words what cannot be done (the answer is then an
       // error carrying its sentence) and otherwise puts its own panel in front of the person, who must click Join there before anything is captured; the answer is { address, state:
       // "asking" }. The world is never given a stream, a key or a ticket. cxCallState() reads { state: "asking" | "joining" | "active" | "ended", mic, people, names } or null;
