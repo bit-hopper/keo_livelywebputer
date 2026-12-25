@@ -13,6 +13,7 @@
  * Screens (a tab bar over a pane, as ConstellationsBrowser.js has):
  *   My constellations  the list, grouped by what the person has to do (needs approval, key is due, needs attention, open, not private, not ready yet,
  *                      can't be read here), an Open button on the ones that can be read (keys open, or not private), one card a row; a search over the list; the one button that needs the passkey, "Approve", on the first group's header.
+ *                      A cluster (a room of a constellation) is on the same list; its card says "Cluster in <constellation>" and its words say cluster.
  *   + Create           three choices (Public; Private; Private, anyone may ask to join), then a name form: the host (one the person holds a name on), the
  *                      name, and for the private ones whether new people read what came before.
  *   Join               an address or link, "Look up" (what the host says: people, who may join, private or not), then Join only when it is open. An
@@ -112,6 +113,8 @@ module("lively.identity.LocalConstellations")
         ".lcx-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }",
         ".lcx-card-name { font-weight: 600; font-size: 13px; color: var(--text); }",
         ".lcx-card-addr { font-size: 11px; color: var(--text3); overflow-wrap: anywhere; }",
+        // What a cluster says it is: the lounge's cluster green (kept dark enough for small words), a kind and not a state, so never the accent and not a state colour.
+        ".lcx-card-kind { font-size: 11px; font-weight: 600; color: rgb(27,110,62); background: rgba(46,160,90,.13); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }",
         ".lcx-card-state { display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; margin-top: 4px; }",
         ".lcx-card-state .lcx-ms { font-size: 14px; }",
         ".lcx-card-text { font-size: 11.5px; color: var(--text2); margin-top: 3px; line-height: 1.4; overflow-wrap: anywhere; }",
@@ -248,6 +251,14 @@ module("lively.identity.LocalConstellations")
       return n;
     }
     function rgb(a) { return "rgb(" + a[0] + "," + a[1] + "," + a[2] + ")"; }
+    // How many of what the rows are, in words: "2 constellations", "1 cluster", "2 constellations and 1 cluster". The shell says which each row is (`kind`); a row it
+    // could not read says nothing and counts as a constellation, as the list always has.
+    function kindCount(rows) {
+      var clusters = rows.filter(function (r) { return r.kind === "cluster"; }).length, others = rows.length - clusters, out = [];
+      if (others || !clusters) out.push(others + (others === 1 ? " constellation" : " constellations"));
+      if (clusters) out.push(clusters + (clusters === 1 ? " cluster" : " clusters"));
+      return out.join(" and ");
+    }
 
     // The icon and colour of a state. A state has its own colour and never the accent: amber is what waits, green what is open, grey what is not for
     // the person or not there, red what needs attention.
@@ -579,7 +590,7 @@ module("lively.identity.LocalConstellations")
         this._sections(shown).forEach(function (sec) {
           var folded = !!(sec.collapsible && self._collapsed[sec.key]);
           var n = sec.rows.length;
-          var count = sec.key === "approve" ? n + (n === 1 ? " constellation" : " constellations") : String(n);
+          var count = sec.key === "approve" ? kindCount(sec.rows) : String(n);
           var suffix = "";
           if (sec.collapsible) {
             var seen = [];
@@ -603,7 +614,7 @@ module("lively.identity.LocalConstellations")
             // Says what Approve will do: how many keys, in how many constellations, for one prompt (the rows' own counts added up).
             var keys = 0;
             sec.rows.forEach(function (r) { keys += r.waiting || 0; });
-            var what = keys > 0 ? "Approve opens " + keys + (keys === 1 ? " key" : " keys") + " made for you, in " + n + (n === 1 ? " constellation" : " constellations") + ". " : "";
+            var what = keys > 0 ? "Approve opens " + keys + (keys === 1 ? " key" : " keys") + " made for you, in " + kindCount(sec.rows) + ". " : "";
             c.appendChild(el("div", "lcx-what", what + "Your passkey is asked once.", { "data-lcx": "approve-what" }));
           }
           if (folded) return;
@@ -620,8 +631,12 @@ module("lively.identity.LocalConstellations")
         var self = this;
         var meta = STATE_META[rec.state] || STATE_META.unchecked;
         var card = el("div", "lcx-card" + (grey ? " grey" : ""), null, { "data-lcx": "row", "data-address": rec.address });
+        // The shell says what a row is once it has read its log: a cluster (a room of a constellation) or a constellation. Both are on the person's list alike, so a
+        // cluster says which constellation it is in and is not left looking like one. A row that could not be read says nothing (it is not known).
+        if (rec.kind === "cluster" || rec.kind === "constellation") card.setAttribute("data-kind", rec.kind);
         var head = el("div", "lcx-card-head");
         head.appendChild(el("span", "lcx-card-name", rec.name || rec.address, { "data-lcx": "name" }));
+        if (rec.kind === "cluster") head.appendChild(el("span", "lcx-card-kind", "Cluster" + (typeof rec.parent === "string" && rec.parent ? " in " + rec.parent : ""), { "data-lcx": "kind" }));
         head.appendChild(el("span", "lcx-card-addr", rec.address));
         card.appendChild(head);
         var st = el("div", "lcx-card-state", null, { "data-lcx": "state" });
