@@ -13,7 +13,8 @@
  * Screens (a tab bar over a pane, as ConstellationsBrowser.js has):
  *   My constellations  the list, grouped by what the person has to do (needs approval, key is due, needs attention, open, not private, not ready yet,
  *                      can't be read here), an Open button on the ones that can be read (keys open, or not private), one card a row; a search over the list; the one button that needs the passkey, "Approve", on the first group's header.
- *                      A cluster (a room of a constellation) is on the same list; its card says "Cluster in <constellation>" and its words say cluster.
+ *                      A cluster (a room of a constellation) is on the same list; its card says "Cluster in <constellation>" and its words say cluster. Its Open asks first (the
+ *                      shell's question: what it is and has, and that opening turns nothing on) and then opens the cluster's own window, not the lounge.
  *   + Create           three choices (Public; Private; Private, anyone may ask to join), then a name form: the host (one the person holds a name on), the
  *                      name, and for the private ones whether new people read what came before.
  *   Join               an address or link, "Look up" (what the host says: people, who may join, private or not), then Join only when it is open. An
@@ -647,7 +648,11 @@ module("lively.identity.LocalConstellations")
         card.appendChild(el("div", "lcx-card-text", rec.text, { "data-lcx": "sentence" }));
 
         var actions = el("div", "lcx-actions");
-        if (rec.state === "open" || rec.state === "plain") actions.appendChild(this._btn("Open", "small", "lounge", function () { self._doOpenLounge(rec.address); }, { "aria-label": "Open " + rec.address }));
+        if (rec.state === "open" || rec.state === "plain") {
+          // A cluster is not a constellation: its Open asks first and shows the cluster's own window (its chat and a call), where a constellation's Open moves the world to its lounge.
+          if (rec.kind === "cluster") actions.appendChild(this._btn("Open", "small", "open-cluster", function () { self._doOpenCluster(rec.address); }, { "aria-label": "Open the cluster " + rec.address }));
+          else actions.appendChild(this._btn("Open", "small", "lounge", function () { self._doOpenLounge(rec.address); }, { "aria-label": "Open " + rec.address }));
+        }
         if (rec.state === "give") actions.appendChild(this._btn("Give the key", "small solid", "give", function () { self._doGive(rec.address); }, { "aria-label": "Give the key of " + rec.address }));
         if (rec.role === "owner" && this._canAdd(rec)) actions.appendChild(this._btn("Listing", "small", "listing", function () { self._doListingMenu(rec.address); }, { "aria-label": "Whether " + rec.address + " is listed on its host" }));
         if (this._canAdd(rec)) actions.appendChild(this._btn("Add a friend", "small", "invite", function () { self._doInviteMenu(rec.address); }, { "aria-label": "Add a friend to " + rec.address }));
@@ -1397,6 +1402,22 @@ module("lively.identity.LocalConstellations")
         if (self._busy || !address) return;
         lively.identity.localIdentity.loungeGo(address, function (err) {
           if (err) { self._note = self._noteFor(err); self._drawContent(); }
+        });
+      },
+
+      // "Open" on a cluster's row: the cluster's own window (RoomView in its local mode: its chat, and a call), not the lounge, which is the page of a constellation. The shell asks
+      // first (LocalIdentity cxRoomOpen): it names what the cluster is and has and says that opening turns nothing on. A "no" opens nothing and is said as information; whatever the
+      // shell refuses (a cluster that is not on the list, nobody signed in) comes back in its words. This window stays where it is; the cluster's window opens beside it.
+      _doOpenCluster: function (address) {
+        var self = this;
+        if (self._busy || self._opening || !address) return;
+        self._opening = true;
+        lively.identity.localIdentity.cxRoomOpen(address, function (err) {
+          self._opening = false;
+          if (err) { self._note = self._noteFor(err); self._drawContent(); return; }
+          self._note = null;
+          self._drawContent();
+          lively.require("lively.identity.RoomView").toRun(function () { lively.identity.RoomView.openLocal(address, {}); });
         });
       },
 

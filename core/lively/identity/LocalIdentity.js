@@ -557,6 +557,11 @@ module("lively.identity.LocalIdentity")
       //                        one room's settings and look, read from its own log; a private room's look is opened with the key this device holds ("wait" when it holds none)
       cxRooms: function cxRooms(address, o, thenDo) { o = o || {}; this._run("cx.rooms", { address: address, mine: o.mine === true, after: o.after, limit: o.limit }, o.mine === true ? CEREMONY_TIMEOUT_MS : 60000, thenDo); },
       cxRoom: function cxRoom(address, thenDo) { this._run("cx.room", { address: address }, 90000, thenDo); },
+      // The shell's question before a cluster's room window is opened: it reads the cluster (plain reads), refuses in words what cannot be opened, then asks the person, saying what the
+      // cluster is and has and that opening turns on no microphone or camera. Information first: opening only reads. -> { address } after a yes; a no is an error with the shell's words
+      // ("Not opened: it was not confirmed."). It waits for the person, so it uses the ceremony's timeout.
+      //   cxRoomOpen(address)                -> { address }
+      cxRoomOpen: function cxRoomOpen(address, thenDo) { this._run("cx.roomopen", { address: address }, CEREMONY_TIMEOUT_MS, thenDo); },
       // Making a room ("cluster") in a constellation the person owns or administers (a question from the shell, then at most one passkey: the ceremony's timeout).
       //   cxMakeRoom({ parent, name, join: "open" | "invite", sealed, history, voice, video, ephemeral }) -> { address, parent, sealed, keyed, problem }
       //                        `parent` is the constellation's address as the lounge holds it. Every refusal the shell can see (a name that is not a name, a name the host holds,

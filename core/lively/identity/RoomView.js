@@ -1030,6 +1030,8 @@ module("lively.identity.RoomView")
         // immediately left of it (or of Drift, if this viewer has no
         // gear button to manage the room).
         var rightEdge = TOTAL_W - 16 - leaveBtnW;
+        // Local mode: a call (sound only) is offered where the cluster's page offers it, left of Drift; the search and the gear then sit left of it.
+        if (this._local && this._localCallable()) rightEdge = this._buildLocalCallButton(header, rightEdge);
         if (this._room && !this._room.ephemeral) {
           var SEARCH_BTN = 26, SEARCH_GLYPH_PX = 18;
           var searchBtn = new lively.morphic.Text(lively.rect(rightEdge - 10 - SEARCH_BTN, 9, SEARCH_BTN, SEARCH_BTN));
@@ -1296,8 +1298,10 @@ module("lively.identity.RoomView")
           if (shown.length) ax += ROOM_ROW_OVERLAP + 6;
 
           var count = room.participantCount || 0;
+          // Local mode: a cluster whose people are not known (the window was opened without the lounge's list) says nothing, rather than "0 people".
+          var countUnknown = self._local && room.participantCount == null;
           var countM = noDrag(lively.morphic.Text.makeLabel(
-            self._local ? (count === 1 ? "1 person" : count + " people") : (count === 1 ? "1 here" : (count + " here")),
+            countUnknown ? "" : self._local ? (count === 1 ? "1 person" : count + " people") : (count === 1 ? "1 here" : (count + " here")),
             {
               fontSize: 12, textColor: isCurrent ? Color.rgba(255, 255, 255, 0.75) : TEXT_FAINT,
               fixedWidth: true, fixedHeight: true,
@@ -3424,8 +3428,8 @@ module("lively.identity.RoomView")
     // keo has no backend of its own and no signed-in "current user" in the page: everything a hosted room does with XHRs, presence, signing and the host's own accounts is
     // done here through the SHELL (lively.identity.localIdentity: cxRoom, cxChat, cxSay, cxReact), which reads the host's log, checks it, opens the sealed posts with the keys this
     // device holds, and asks the person before it sends anything. This category is the whole seam: the other categories only branch on `this._local` where they would
-    // otherwise reach for the host (header, rail, composer, rows, search). What a room has in the hosted app and is NOT here: the members column and presence, calls and video,
-    // the emoji and GIF pickers, edit, delete, flag, block and mute, link previews (nothing here is fetched from the address in a message). A message is a plain-text card
+    // otherwise reach for the host (header, rail, composer, rows, search). What a room has in the hosted app and is NOT here: the members column and presence, video, a call made
+    // by this window itself (a call is asked for from the header: the shell's own panel starts it, sound only), the emoji and GIF pickers, edit, delete, flag, block and mute, link previews (nothing here is fetched from the address in a message). A message is a plain-text card
     // that the shell makes; a "reaction" is a star or a goose (one a person on a message, as in the lounge).
 
     "local", {
@@ -3456,6 +3460,63 @@ module("lively.identity.RoomView")
             lively.identity.RoomView._register(self, function () { self._start(); });
           });
         });
+      },
+
+      // Whether this window offers a call: sound only, in a PRIVATE cluster that has voice, to a member of it, while it is not archived. The same rule as the cluster's page in the
+      // lounge. The shell refuses in words whatever else (a key this device does not hold, a key change due) when the button is pressed; this only keeps a button out of the
+      // places where it could never work.
+      _localCallable: function () {
+        var r = this._room;
+        return !!(this._local && r && r.isVoice && r.sealed === true && this._localMember === true && r.archived !== true);
+      },
+
+      // The green "Join call" pill of the header. It only ASKS the shell (cxCall): the shell refuses in words what cannot be done and otherwise raises its own panel, where the
+      // person's click on Join is what turns the microphone on. Nothing is captured or asked of a relay here. Returns the left edge of the pill, for the buttons that sit left of it.
+      _buildLocalCallButton: function (header, rightEdge) {
+        var self = this, H = 30, Y = 9, HPAD = 16, GAP = 10;
+        var btn = noDrag(new lively.morphic.Box(lively.rect(0, Y, 100, H)));
+        btn.applyStyle({ fill: this._localCalling ? Color.rgb(150, 150, 156) : Color.rgb(47, 158, 91), borderWidth: 0, borderRadius: 15 });
+        header.addMorph(btn);
+        var label = lively.morphic.Text.makeLabel(this._localCalling ? "Asking…" : "Join call", {
+          fontSize: 12.5, fontWeight: "700", textColor: Color.white, fixedWidth: true, fixedHeight: true,
+        });
+        label.setExtent(lively.pt(120, 22));
+        label.setPosition(lively.pt(0, 2.3));
+        label.applyStyle({ align: "center", borderWidth: 0 });
+        label.eventsAreIgnored = true;
+        btn.addMorph(label);
+        var span = label.renderContext().shapeNode.querySelector("span");
+        var w = (span ? span.offsetWidth : 60) + HPAD * 2;
+        btn.setExtent(lively.pt(w, H));
+        btn.setPosition(lively.pt(rightEdge - GAP - w, Y));
+        label.setExtent(lively.pt(w, 22));
+        btn.toolTip = "Talk with the people of this cluster" + (this._room && this._room.isVideo ? " (sound only: video is not available on this screen yet)" : "");
+        btn.renderContext().shapeNode.setAttribute("data-room-call", "1");
+        btn.onMouseDown = function () { self._localCall(); };
+        return rightEdge - GAP - w;
+      },
+
+      // Join call: ask the shell (LocalIdentity cxCall). Its panel, not this window, takes the click that starts the sound; whatever it refuses is said above the message box.
+      _localCall: function () {
+        var self = this;
+        if (this._localCalling) return;
+        this._localCalling = true;
+        this._localNote(null);
+        this._localRebuildHeader();
+        lively.identity.localIdentity.cxCall(this._name, function (err) {
+          self._localCalling = false;
+          if (self._roomLeft) return;
+          if (err) self._localNote((err && err.message) || "The call could not be started.");
+          self._localRebuildHeader();
+        });
+      },
+
+      // The header is drawn again when what it offers changes (a call became possible or stopped being so; one is being asked for).
+      _localRebuildHeader: function () {
+        if (!this._headerBox) return;
+        (this._headerBox.submorphs || []).slice().forEach(function (m) { m.remove(); });
+        this._headerBox.remove();
+        this._buildHeader();
       },
 
       // Nothing to join, no heartbeat, no signaling: show the window and read the chat again on a timer.
@@ -3557,8 +3618,9 @@ module("lively.identity.RoomView")
             if (self._localReadError !== msg) { self._localReadError = msg; self._renderMessages(); }
             return;
           }
-          var was = self._localWritable(), hadError = !!self._localReadError, info = self._localInfo;
+          var was = self._localWritable(), wasCallable = self._localCallable(), hadError = !!self._localReadError, info = self._localInfo;
           var fetched = self._localTake(c);
+          if (self._localCallable() !== wasCallable) self._localRebuildHeader();
           if (self._localWritable() !== was) self._localRebuildChat();
           self._mergeFetchedMessages(fetched);
           if (hadError || info !== self._localInfo) self._renderMessages();
@@ -3813,10 +3875,10 @@ module("lively.identity.RoomView")
       _localRailRooms: function () {
         var self = this, list = ((this._localOpts && this._localOpts.rooms) || []).filter(function (e) { return e && (e.archived !== true || e.address === self._name); });
         var rooms = list.map(function (e) {
-          return { id: e.address, name: e.name, isVideo: !!e.video, isVoice: !!(e.voice || e.video), ephemeral: !!e.ephemeral, participants: [], participantCount: typeof e.members === "number" ? e.members : 0 };
+          return { id: e.address, name: e.name, isVideo: !!e.video, isVoice: !!(e.voice || e.video), ephemeral: !!e.ephemeral, participants: [], participantCount: typeof e.members === "number" ? e.members : null };
         });
         if (!rooms.some(function (x) { return x.id === self._name; }) && this._room) {
-          rooms.unshift({ id: this._name, name: this._room.name, isVideo: this._room.isVideo, isVoice: this._room.isVoice, ephemeral: this._room.ephemeral, participants: [], participantCount: 0 });
+          rooms.unshift({ id: this._name, name: this._room.name, isVideo: this._room.isVideo, isVoice: this._room.isVoice, ephemeral: this._room.ephemeral, participants: [], participantCount: null });      // not in the list it was given, so its people are not known
         }
         return rooms;
       },
