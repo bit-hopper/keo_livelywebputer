@@ -151,9 +151,9 @@ module("lively.identity.WebIDDialog")
         }
         if (!p || p.seq === null) return { icon: "cloud_off", rgb: [140, 140, 148], text: "No page published" };
         var when = this._when(p.at), tail = when ? " · " + when : "";
-        if (!p.live) return { icon: "cloud_sync", rgb: [170, 130, 20], text: "Not finished · number " + p.seq + tail };
-        if (p.confirmed === false) return { icon: "cloud_queue", rgb: [170, 130, 20], text: "Sent, not read back · number " + p.seq + tail };
-        return { icon: "cloud_done", rgb: [46, 125, 50], text: "Published · number " + p.seq + tail };
+        if (!p.live) return { icon: "cloud_sync", rgb: [170, 130, 20], text: "Not finished · version " + p.seq + tail };
+        if (p.confirmed === false) return { icon: "cloud_queue", rgb: [170, 130, 20], text: "Sent, not read back · version " + p.seq + tail };
+        return { icon: "cloud_done", rgb: [46, 125, 50], text: "Published · version " + p.seq + tail };
       },
 
       // Changes the words of the page lines in place (no rebuild: a rebuild every second would swallow a press)
@@ -173,7 +173,7 @@ module("lively.identity.WebIDDialog")
       _stopPoll: function () {
         if (this._pollId) { clearInterval(this._pollId); this._pollId = null; }
       },
-      // One look at what the shell says is going on. A full rebuild only when a row's state changed (a send began or ended, a number moved); the progress words change in place.
+      // One look at what the shell says is going on. A full rebuild only when a row's state changed (a send began or ended, a version moved); the progress words change in place.
       _pollTick: function () {
         var self = this;
         if (!self.world()) { self._stopPoll(); return; }
@@ -195,7 +195,7 @@ module("lively.identity.WebIDDialog")
           if (late && !(now[late] && now[late].sending)) {
             var r = now[late];
             self._late = null;
-            self._note = r && r.live ? { kind: r.confirmed === false ? "warn" : "ok", text: "Published number " + r.seq + " at " + late + (r.confirmed === false ? ", but reading it back did not show this page, so keo cannot say that it is." : ".") }
+            self._note = r && r.live ? { kind: r.confirmed === false ? "warn" : "ok", text: "Published version " + r.seq + " at " + late + (r.confirmed === false ? ", but reading it back did not show this page, so keo cannot say that it is." : ".") }
               : { kind: "warn", text: "The page for " + late + " was not sent in full. Press Publish to try again: what the host already holds is not sent twice." };
             changed = true;
           }
@@ -553,8 +553,8 @@ module("lively.identity.WebIDDialog")
             return;
           }
           var n = r && r.seq;
-          self._note = r && r.confirmed === true ? { kind: "ok", text: "Published number " + n + " at " + address + ". The host showed the same page when keo read it back." }
-            : { kind: "warn", text: "The host said number " + n + " at " + address + " is live, but reading it back did not show this page, so keo cannot say that it is." };
+          self._note = r && r.confirmed === true ? { kind: "ok", text: "Published version " + n + " at " + address + ". The host showed the same page when keo read it back." }
+            : { kind: "warn", text: "The host said version " + n + " at " + address + " is live, but reading it back did not show this page, so keo cannot say that it is." };
           self.load();
         });
       },
